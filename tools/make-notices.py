@@ -72,6 +72,9 @@ def sources(old, rev, version, tid):
         "DS2TexInject (scripts/DS2TexInject.asi in the PlayStation button prompts' zip in assets/bundle)",
         f"  https://github.com/sidnei-almeida/dead-space-2-texmod-linux  commit {ds2texinject_pin()}",
         "  unchanged, in third_party/ds2texinject of the Sahin repository",
+        "Ultimate ASI Loader 9.7.4 (dinput8.dll in assets/bundle)",
+        "  https://github.com/ThirteenAG/Ultimate-ASI-Loader/tree/v9.7.4",
+        "  the upstream release archive pinned by size and SHA-256 in assets/plans/BLUR.json",
         "ps5-opengl (linked into eboot.bin)  https://github.com/mpereiraesaa/ps5-opengl",
         f"  the submodule commit the Sahin repository pins at commit {rev}",
         "",
@@ -142,7 +145,7 @@ commit and the patches applied.
 
 ## The PlayStation button prompts: `assets/bundle/` (the zip with `DS2TexInject.asi`)
 
-Installed when the page's PlayStation button prompts option is on:
+Installed by default:
 [DS2TexInject](https://github.com/sidnei-almeida/dead-space-2-texmod-linux)
 (`scripts/DS2TexInject.asi`), MIT (`LICENSES/ds2texinject/LICENSE`), built from
 the source `SOURCES.txt` names; its settings, `DS2TexInject.ini`; and the
@@ -156,11 +159,12 @@ in the repository, GPL-3.0-or-later. Nothing comes from the game.
 
 ## Mods
 
-The app ships no mod. At install the console downloads, each pinned by SHA-256
-in `assets/plans/BLUR.json`, the Ultimate ASI Loader (ThirteenAG, MIT),
-amax-redirect.asi (Aib0t, MIT) and, if chosen, the Amax client files from
-amax-emu.com and blur-tr's Turkish text (github.com/7tg/blur-tr: its ASI
-Apache-2.0, its translation CC BY-SA 4.0), each from its own page.
+The app includes [Ultimate ASI Loader 9.7.4](https://github.com/ThirteenAG/Ultimate-ASI-Loader/releases/tag/v9.7.4)
+(ThirteenAG, MIT, `assets/licenses/ultimate-asi-loader-MIT.txt`). Sahin installs
+its `dinput8.dll` as `dsound.dll` from the bundled release archive.
+If you enable Amax, the console fetches `amax-redirect.asi` (Aib0t, MIT) or the
+Amax client files from their original sites as needed. The plan pins each archive
+or file by SHA-256 and size.
 
 {MARK}
 

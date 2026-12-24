@@ -100,11 +100,12 @@ int main()
     assert(blur.game == "BLUR" && blur.release == "1.2" && blur.prefix == "sahin" &&
            blur.profile.id == "pb-blur" && blur.profile.width == 3840 && blur.pending.empty() &&
            blur.game_files.size() == 4 && blur.game_files[0].to == "dsound.dll" &&
-           blur.options.size() == 3 && blur.option("online") && blur.upgrades.empty());
-    // Blur's Turkish text: on by default on a Turkish console only, with Blur kept in English.
-    assert(blur.option("turkish") && !blur.option("turkish")->on &&
-           (blur.option("turkish")->default_languages == std::vector<std::string>{"tr"}) &&
-           blur.option("turkish")->language == "english" && blur.option("online")->language.empty());
+           blur.options.size() == 2 && blur.option("online") && blur.option("amax-client") &&
+           blur.upgrades.empty());
+    assert(!blur.option("online")->on && !blur.option("amax-client")->on &&
+           blur.option("online")->default_languages.empty() &&
+           blur.option("amax-client")->default_languages.empty() && !blur.option("turkish"));
+    assert(blur.source("asi-loader") && blur.source("asi-loader")->url.empty());
     // The PlayStation button prompts: carried in the app's bundle, so their source has no url.
     assert(blur.game_files[1].source == "playstation-prompts" &&
            blur.game_files[1].to == "scripts/DS2TexInject.asi" && blur.game_files[3].to == "texmod/" &&
