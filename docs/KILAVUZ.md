@@ -7,7 +7,8 @@ jailbreak yapılmış bir PS5'te ana ekranda kendi kutucuğu olan bir homebrew u
 
 **Oyunun kendi kopyanız gerekir. Sahin hiçbir oyun dosyası içermez.** Uygulamada yalnızca
 kendi kodumuz, ayarlarımız ve çizimlerimiz ile açık kaynaklı bileşenler bulunur. Kurulum,
-onarım ve yerel oyun için internet bağlantısı gerekmez. Sahin'in Activision, Bizarre
+onarım ve yerel oyun için iki Amax seçeneği ve Türkçe metinler kapalıysa internet bağlantısı
+gerekmez. Açık seçenekler dosya indirebilir. Sahin'in Activision, Bizarre
 Creations veya Sony ile bir bağlantısı yoktur.
 
 ## Neler yapar
@@ -17,7 +18,9 @@ Creations veya Sony ile bir bağlantısı yoktur.
 - Kutucuğa bastığınızda oyun doğrudan açılır.
 - **Bölünmüş ekran:** dört DualSense kumandaya kadar, oturum açmış her kullanıcı için bir
   kumanda.
-- **Çevrimiçi oyun:** Amax topluluk sunucuları üzerinden (varsayılan olarak kapalı).
+- **Çevrimiçi oyun:** Amax topluluk sunucuları üzerinden (varsayılan olarak açık).
+- **Türkçe metinler:** [blur-tr](https://github.com/7tg/blur-tr) ile Blur'un menüleri ve
+  metinleri Türkçe. Konsolun dili Türkçeyse varsayılan olarak açık, değilse kapalıdır.
 - Dokunmatik yüzey fare gibi çalışır.
 - Oyunda yazı yazmak için PS5'in kendi klavyesi açılır.
 - İsterseniz oyuna kendi kayıt dosyanızla başlayabilirsiniz.
@@ -42,8 +45,9 @@ Creations veya Sony ile bir bağlantısı yoktur.
 3. Blur klasörünüzü FTP ile `/data/sahin/base-games/Blur` konumuna kopyalayın. Ya da bir USB
    belleğe `Blur` adlı bir klasör olarak koyun; USB'deki kopya kurulum sırasında konsola
    aktarılır.
-4. Sahin'i açın ve **Install**'a basın. Sahin oyununuzu öneke kopyalar ve paketindeki
-   modları ekler. Amax seçeneklerini açarsanız konsol gereken dosyaları indirir.
+4. Sahin'i açın. İnternetsiz kurulum için **Install**'a basmadan önce iki Amax seçeneğini
+   ve Türkçe metinleri kapatın. Sahin oyununuzu öneke kopyalar ve paketindeki modları ekler.
+   Açık Amax seçenekleri ve Türkçe metinler gerektiğinde dosya indirir.
 
 Bundan sonra kutucuk oyunu doğrudan başlatır.
 
@@ -60,9 +64,12 @@ Kutucuk açılırken **□ (Kare)** tuşunu basılı tutarsanız oyun yerine Sah
 
 - **Çözünürlük:** 3840×2160, 2560×1440 veya 1920×1080
 - **Performans göstergesi:** ekranda kare hızı ve kare süreleri (DXVK HUD)
-- **Online through Amax:** Amax sunucularıyla çevrimiçi oyun (varsayılan olarak kapalı)
+- **Online through Amax:** Amax sunucularıyla çevrimiçi oyun (varsayılan olarak açık)
 - **Amax client extras:** Amax istemcisi, profil resimleri ve Lua eklentileriyle, açık ya da
   kapalı (varsayılan olarak kapalı)
+- **Türkçe metinler:** Blur'un menüleri ve metinleri Türkçe (konsolun dili Türkçeyse
+  varsayılan olarak açık). Sesler İngilizce kalır. Çeviri İngilizce metinlerin yerine geçtiği
+  için oyun bu seçenek açıkken İngilizce dil dosyasıyla başlar.
 - **Repair (△):** kurulumu onarır; kayıtlarınıza dokunmaz
 - **Play:** oyunu başlatır
 
@@ -105,12 +112,12 @@ kombinasyonu yalnızca birinci oyuncuya aittir.
 
 Blur'un resmi sunucuları kapalıdır. Sahin, çok oyunculu bağlantıları
 [Amax](https://amax-emu.com) topluluk sunucularına yönlendirebilir. Ayar varsayılan olarak
-kapalıdır. Amax hesabı ve giriş için Amax'ın kendi sayfasına bakın. Yönlendirme Blur'un 1.2
+açıktır. Amax hesabı ve giriş için Amax'ın kendi sayfasına bakın. Yönlendirme Blur'un 1.2
 sürümündeki exe için yazılmıştır; başka bir exe ile çevrimiçi oyun çalışmayabilir, çevrimdışı
 oyun bundan etkilenmez.
 
-Oyunu daha önce Amax ile kurduysanız çevrimdışı oynamak için Sahin açılırken □ tuşunu
-basılı tutun, iki Amax seçeneğini de kapatın ve **Repair (△)** tuşuna basın. Kayıtlarınız
+İnternetsiz onarım için Sahin açılırken □ tuşunu basılı tutun, iki Amax seçeneğini ve
+Türkçe metinleri kapatın ve **Repair (△)** tuşuna basın. Kayıtlarınız
 korunur.
 
 ## Sorun giderme

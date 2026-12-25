@@ -163,8 +163,9 @@ The app includes [Ultimate ASI Loader 9.7.4](https://github.com/ThirteenAG/Ultim
 (ThirteenAG, MIT, `assets/licenses/ultimate-asi-loader-MIT.txt`). Sahin installs
 its `dinput8.dll` as `dsound.dll` from the bundled release archive.
 If you enable Amax, the console fetches `amax-redirect.asi` (Aib0t, MIT) or the
-Amax client files from their original sites as needed. The plan pins each archive
-or file by SHA-256 and size.
+Amax client files from their original sites as needed. When enabled, Turkish text
+comes from [blur-tr](https://github.com/7tg/blur-tr) (its ASI Apache-2.0, its
+translation CC BY-SA 4.0). The plan pins each archive or file by SHA-256 and size.
 
 {MARK}
 

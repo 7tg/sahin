@@ -12,8 +12,9 @@ PS5's Vulkan driver.
 Türkçe kılavuz: [docs/KILAVUZ.md](docs/KILAVUZ.md).
 
 **You need your own copy of the game. Nothing here contains it.** Sahin bundles the
-runtime and mods needed to install, repair and play locally without internet access.
-The console only needs internet access when you choose an Amax feature. Sahin is not
+runtime, ASI Loader and controller prompts. Fresh installs and repairs can run without internet
+when both Amax options and Turkish text are off. Amax multiplayer is on by default, and Turkish
+text is on by default on a Turkish console. Sahin is not
 affiliated with Activision, Bizarre Creations or Sony.
 
 ## What the app does
@@ -22,13 +23,16 @@ affiliated with Activision, Bizarre Creations or Sony.
 - Mods from an earlier install in your copy (`dsound.dll`, `scripts/`, `amax/`, …) are left
   out, and the app adds its own:
   - **Ultimate ASI Loader** (ThirteenAG), bundled and installed as `dsound.dll`
-  - **Online through Amax** (off by default): `amax-redirect.asi`, so multiplayer goes to the
+  - **Online through Amax** (on by default): `amax-redirect.asi`, so multiplayer goes to the
     [Amax](https://amax-emu.com) community servers
   - **Amax client extras** (off by default): Amax's client, with profile pictures and its Lua
     plugins
+  - **Turkish text** (on by default on a console set to Turkish, off on any other):
+    [blur-tr](https://github.com/7tg/blur-tr), which shows menus and text in Turkish.
+    Voices stay English, and the game uses the English language file when enabled.
 - Starts the game straight from its tile. **Hold □ while the tile starts** to open Sahin's
   page instead. The page has the resolution (3840×2160, 2560×1440 or 1920×1080), a
-  performance overlay, the two Amax options, Repair (△) and Play.
+  performance overlay, the Amax and Turkish text options, Repair (△) and Play.
 - Blur starts at its title screen: the install leaves out the intro movies (Activision's and
   Bizarre Creations' logos, the attract movie). Your copy keeps them.
 - The game's button hints show the DualSense's buttons (✕ ○ □ △, L1/R1, L2/R2) instead of the
@@ -66,12 +70,12 @@ affiliated with Activision, Bizarre Creations or Sony.
    tile; reboot if it doesn't appear.
 2. Copy your Blur folder to `/data/sahin/base-games/Blur` over FTP, or put it on a USB drive
    in a folder named `Blur`. A USB copy is copied to the console as part of the install.
-3. Open Sahin and press Install. It copies your game into the Wine prefix and adds the bundled
-   mods. Enable the Amax options only if you want them. The console downloads those files the
-   first time it needs them.
+3. Open Sahin. For an offline install, turn off both Amax options and Turkish text before you
+   press Install. Sahin copies your game into the Wine prefix and adds the bundled mods. Any
+   enabled Amax or Turkish text option downloads its files when needed.
 
-If you already installed Blur with Amax and want to play offline, hold □ while launching
-Sahin, switch both Amax options off and press Repair (△). This keeps your saves.
+For repair without internet, hold □ while launching Sahin, switch both Amax options and
+Turkish text off and press Repair (△). This keeps your saves.
 
 To start from a save you have (your own, or a finished one), put Blur's `blursave` file in
 `/data/sahin/saves/Blur/` before you install. A fresh install places it where Blur keeps its
@@ -128,7 +132,7 @@ Checks on the build machine, without a console:
 - Wine, Mesa, DXVK and LLVM: the stack underneath.
 - [Ultimate ASI Loader](https://github.com/ThirteenAG/Ultimate-ASI-Loader) (ThirteenAG),
   [amax-redirect](https://github.com/Aib0t/amax-dns-asi) (Aib0t) and the Amax client (the Amax
-  team).
+  team), and [blur-tr](https://github.com/7tg/blur-tr).
 - *Blur* is Activision's. Sahin is not affiliated with Activision, Bizarre Creations or Sony.
 
 ## License

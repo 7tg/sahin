@@ -46,7 +46,7 @@ def test_mods_and_options(tmp_path):
     targets = {g["to"].lower() for g in p["game_files"]}
     assert "dsound.dll" in targets
     opts = {o["id"]: o for o in p["options"]}
-    assert opts["online"]["default"] is False
+    assert opts["online"]["default"] is True
     assert {g["to"].lower() for g in opts["online"]["game_files"]} == {"scripts/amax-redirect.asi"}
     assert any(t["to"].lower() == "scripts/amax-redirect.cfg" for t in opts["online"]["texts"])
     assert opts["amax-client"]["default"] is False
@@ -87,18 +87,26 @@ def test_no_intro_movies(tmp_path):
     strip = plan(tmp_path)["strip"]
     assert {"UI/movies/atvi.bik", "UI/movies/BizarreSplash.bik", "UI/movies/BlurAttract.bik"} <= set(strip)
 
-def test_default_install_has_no_external_sources_for_any_locale(tmp_path):
+def test_base_placements_have_no_external_sources(tmp_path):
     p = plan(tmp_path)
-    for option in p["options"]:
-        assert option["default"] is False
-        assert not option.get("default_languages")
     for placement in p["game_files"] + p["system_files"]:
         assert "url" not in p["sources"][placement["source"]]
-    assert "turkish" not in p["sources"]
-    assert all(option["id"] != "turkish" for option in p["options"])
 
 
 def test_checked_in_plan_matches_generated_plan(tmp_path):
     generated = plan(tmp_path)
     checked_in = json.loads((ROOT / "launcher/assets/plans/BLUR.json").read_text())
     assert checked_in == generated
+
+
+def test_turkish_text(tmp_path):
+    p = plan(tmp_path)
+    opts = {o["id"]: o for o in p["options"]}
+    tr = opts["turkish"]
+    # Off by default, on by default on a Turkish console; the game stays English underneath.
+    assert tr["default"] is False and tr["default_languages"] == ["tr"] and tr["language"] == "english"
+    assert {(g["member"], g["to"]) for g in tr["game_files"]} == {
+        ("scripts/blur_tr.asi", "scripts/blur_tr.asi"),
+        ("scripts/blur-tr-oltx/", "scripts/blur-tr-oltx/")}
+    assert p["sources"]["turkish"]["url"].startswith("https://github.com/7tg/blur-tr/releases/download/")
+    assert all(g["source"] != "turkish" for g in p["game_files"])

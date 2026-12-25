@@ -516,11 +516,14 @@ int main(int argc, char **argv)
                 screen.set_base("PPSA99404", base,
                                 mode == "mw-installed" || mode.starts_with("mw-solo-installed"),
                                 {{"online", "Online through Amax",
-                                  "Multiplayer on the Amax community servers (amax-emu.com).", false},
+                                  "Multiplayer on the Amax community servers (amax-emu.com).", true},
                                  {"amax-client", "Amax client extras",
                                   "Amax's client: profile pictures, its Lua plugins and a 60 fps "
                                   "race cap.",
-                                  false}});
+                                  false},
+                                 {"turkish", "Turkish text",
+                                  "Blur's menus and texts in Turkish (blur-tr); the voices stay English.",
+                                  store::i18n::language() == store::i18n::Language::turkish}});
                 if (mode.starts_with("mw-solo"))
                 {
                     // The game's own app: its page only (installed, the player quit to it).
