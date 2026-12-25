@@ -19,14 +19,13 @@ def test_identity(tmp_path):
     assert p["profile"]["executable"] == "C:\\Games\\BLUR\\Blur.exe"
     assert "dsound=n,b" in p["profile"]["dll_overrides"]
 
-# Sources this repo makes (tools/build.sh), which the app carries in its bundle.
-MADE_HERE = {"playstation-prompts"}
+BUNDLED = {"asi-loader", "playstation-prompts"}
 
 def test_every_source_pinned_and_downloadable(tmp_path):
     for sid, s in plan(tmp_path)["sources"].items():
         assert re.fullmatch(r"[0-9a-f]{64}", s["sha256"]), sid
         assert s["size"] > 0, sid
-        if sid in MADE_HERE:
+        if sid in BUNDLED:
             assert "url" not in s, sid
         else:
             assert s["url"].startswith("https://"), sid
@@ -87,6 +86,18 @@ def test_playstation_prompts(tmp_path):
 def test_no_intro_movies(tmp_path):
     strip = plan(tmp_path)["strip"]
     assert {"UI/movies/atvi.bik", "UI/movies/BizarreSplash.bik", "UI/movies/BlurAttract.bik"} <= set(strip)
+
+def test_base_placements_have_no_external_sources(tmp_path):
+    p = plan(tmp_path)
+    for placement in p["game_files"] + p["system_files"]:
+        assert "url" not in p["sources"][placement["source"]]
+
+
+def test_checked_in_plan_matches_generated_plan(tmp_path):
+    generated = plan(tmp_path)
+    checked_in = json.loads((ROOT / "launcher/assets/plans/BLUR.json").read_text())
+    assert checked_in == generated
+
 
 def test_turkish_text(tmp_path):
     p = plan(tmp_path)

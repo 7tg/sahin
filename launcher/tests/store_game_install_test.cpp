@@ -105,6 +105,7 @@ int main()
     assert(blur.option("turkish") && !blur.option("turkish")->on &&
            (blur.option("turkish")->default_languages == std::vector<std::string>{"tr"}) &&
            blur.option("turkish")->language == "english" && blur.option("online")->language.empty());
+    assert(blur.source("asi-loader") && blur.source("asi-loader")->url.empty());
     // The PlayStation button prompts: carried in the app's bundle, so their source has no url.
     assert(blur.game_files[1].source == "playstation-prompts" &&
            blur.game_files[1].to == "scripts/DS2TexInject.asi" && blur.game_files[3].to == "texmod/" &&
