@@ -83,9 +83,7 @@ Kutucuk açılırken **□ (Kare)** tuşunu basılı tutarsanız oyun yerine Sah
 - **Yazı yazmak için** (Amax girişi, isim) dokunmatik yüzeyi basılı tutup △ tuşuna basın:
   PS5'in klavyesi açılır, onayladığınız metin seçili alana yazılır. ABD klavyesindeki
   karakterler (harfler, rakamlar, simgeler) yazılır; ç, ğ, ı, ö, ş, ü gibi diğerleri atlanır.
-- **Titreşim:** Blur istediğinde kumanda titrer; L2 ve R2 tetikleri de onunla birlikte
-  titrer. Tetiklerdeki etkiyi PS5 ayarlarındaki tetik efekti yoğunluğu ile azaltabilir ya
-  da kapatabilirsiniz.
+- **Titreşim:** Blur istediğinde kumanda titrer. L2 ve R2 tetiklerinde efekt yoktur.
 - **Dil:** kopyanızda varsa Blur PS5'in dilinde açılır. Kopyanın dilleri klasöründeki dil
   dosyasında yazar (İngilizce kopyada `english.txt`: İngilizce, Fransızca ve İtalyanca);
   Sahin oyun açılırken bu dosyanın adını değiştirir. Blur'un Türkçesi yoktur; kopyanızda
