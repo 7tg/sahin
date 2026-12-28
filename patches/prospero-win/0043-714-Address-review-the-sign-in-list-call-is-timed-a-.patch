@@ -1,0 +1,150 @@
+From bd1eb2b90d9d1d3d7e0223a89f0821279269863f Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Barbaros=20G=C3=B6ren?=
+ <20913374+7tg@users.noreply.github.com>
+Date: Thu, 29 Oct 2026 10:33:15 +0300
+Subject: [PATCH] #714 Address review: the sign-in list call is timed, a slow
+ one is logged
+
+sceUserServiceGetLoginUserIdList runs on the thread that presents frames,
+every two seconds once a game has asked for controllers 1..3.
+pw_pad_players_scan now times the call (CLOCK_MONOTONIC) into
+PwPadPlayers.login_ns, and the title logs
+"PW_WINE64 players login_users_us=N" when it took more than 1 ms. The
+test checks a slow fake is measured and that no call leaves it at 0.
+
+(cherry picked from commit 69f3ab93a958d8039d9e1bfd7407b5208af6ab92)
+---
+ native/pw_pad_ps5.c         | 16 ++++++++++++++--
+ native/pw_pad_ps5.h         |  7 +++++--
+ native/wine64_main.c        |  3 +++
+ tests/test_pw_pad_players.c | 17 +++++++++++++----
+ 4 files changed, 35 insertions(+), 8 deletions(-)
+
+diff --git a/native/pw_pad_ps5.c b/native/pw_pad_ps5.c
+index a7427c5..8768bc2 100644
+--- a/native/pw_pad_ps5.c
++++ b/native/pw_pad_ps5.c
+@@ -1,8 +1,10 @@
+ /* SPDX-License-Identifier: LGPL-2.1-or-later */
++#define _POSIX_C_SOURCE 200809L    /* clock_gettime */
+ #include "pw_pad_ps5.h"
+ #include <limits.h>
+ #include <stddef.h>
+ #include <string.h>
++#include <time.h>
+ 
+ enum { PW_PAD_INTERCEPTED=0x80000000u };
+ _Static_assert(sizeof(PwPadPs5Data)==120,"ScePad data ABI");
+@@ -205,9 +207,19 @@ int pw_pad_players_scan(PwPadPlayers *players,const PwPadPs5 *title_pad)
+ {
+     int open=0;
+     if(!players || !title_pad)return 0;
+-    int32_t ids[PW_PAD_PS5_USERS];
++    int32_t ids[PW_PAD_PS5_USERS];int listed=0;
+     for(int i=0;i<PW_PAD_PS5_USERS;i++)ids[i]=-1;
+-    if(title_pad->opened && title_pad->ops.login_users && title_pad->ops.login_users(ids)>=0) {
++    players->login_ns=0;
++    /* The sign-in list is asked on the thread that presents frames: its
++     * time is kept for the title to log when it is slow. */
++    if(title_pad->opened && title_pad->ops.login_users) {
++        struct timespec t0,t1;
++        clock_gettime(CLOCK_MONOTONIC,&t0);
++        listed=title_pad->ops.login_users(ids)>=0;
++        clock_gettime(CLOCK_MONOTONIC,&t1);
++        players->login_ns=(uint64_t)((t1.tv_sec-t0.tv_sec)*1000000000LL+(t1.tv_nsec-t0.tv_nsec));
++    }
++    if(listed) {
+         for(int i=0;i<PW_PAD_PLAYERS;i++) {
+             PwPadPs5 *pad=&players->slot[i];
+             if(pad->opened && !signed_in(ids,pad->user_id)) {
+diff --git a/native/pw_pad_ps5.h b/native/pw_pad_ps5.h
+index 405adc9..f0d0f6b 100644
+--- a/native/pw_pad_ps5.h
++++ b/native/pw_pad_ps5.h
+@@ -81,8 +81,11 @@ int pw_pad_ps5_vibrate(PwPadPs5 *,uint8_t large,uint8_t small);
+  * controller 0. A user keeps their slot while signed in; one who signs in
+  * takes the first free slot. Each pad is opened in the compatible
+  * vibration mode, and read and vibrated as the title's is. failed holds
+- * the users whose pad did not open, -1 for none. */
+-typedef struct PwPadPlayers { PwPadPs5 slot[PW_PAD_PLAYERS];int32_t failed[PW_PAD_PS5_USERS]; } PwPadPlayers;
++ * the users whose pad did not open, -1 for none; login_ns is how long the
++ * last scan's sign-in list call took (0 without one). */
++typedef struct PwPadPlayers {
++    PwPadPs5 slot[PW_PAD_PLAYERS];int32_t failed[PW_PAD_PS5_USERS];uint64_t login_ns;
++} PwPadPlayers;
+ void pw_pad_players_init(PwPadPlayers *);
+ /* Opens the pads of users who signed in and closes those of users who
+  * signed out, with the open title pad's ops; the user service and
+diff --git a/native/wine64_main.c b/native/wine64_main.c
+index 4f5d7c7..3be1f3d 100644
+--- a/native/wine64_main.c
++++ b/native/wine64_main.c
+@@ -1524,6 +1524,9 @@ int main(int argc, char **argv)
+             if (tick == players_from || tick % (2 * PW_WINE64_TICKS_PER_S) == 0) {
+                 int open = pw_pad_players_scan(&players, &pad);
+                 if (open != players_open || tick == players_from) PS5LOG_LOG("PW_WINE64 players=%d", open);
++                /* sceUserServiceGetLoginUserIdList ran on this, the frame thread. */
++                if (players.login_ns > 1000000u)
++                    PS5LOG_LOG("PW_WINE64 players login_users_us=%u", (unsigned)(players.login_ns / 1000u));
+                 players_open = open;
+             }
+             for (uint32_t i = 0; i < PW_PAD_PLAYERS; i++) {
+diff --git a/tests/test_pw_pad_players.c b/tests/test_pw_pad_players.c
+index 23b9c2b..250d7d6 100644
+--- a/tests/test_pw_pad_players.c
++++ b/tests/test_pw_pad_players.c
+@@ -1,8 +1,10 @@
+ /* SPDX-License-Identifier: LGPL-2.1-or-later */
++#define _POSIX_C_SOURCE 200809L    /* nanosleep */
+ #include "../native/pw_pad_ps5.h"
+ #include <assert.h>
+ #include <stdio.h>
+ #include <string.h>
++#include <time.h>
+ 
+ /* The console: the foreground user 42's pad is handle 7, another user's is
+  * 100+user, and user 7's never opens. */
+@@ -10,8 +12,12 @@ static int user_initialize(const void *p){assert(!p);return 0;}
+ static int foreground(int32_t *u){*u=42;return 0;}
+ static int terminate(void){return 0;}
+ static int pad_init(void){return 0;}
+-static int32_t logged_in[PW_PAD_PS5_USERS]={42,-1,-1,-1};static int login_rc;
+-static int login_users(int32_t ids[PW_PAD_PS5_USERS]){memcpy(ids,logged_in,sizeof(logged_in));return login_rc;}
++static int32_t logged_in[PW_PAD_PS5_USERS]={42,-1,-1,-1};static int login_rc;static long login_sleep_ns;
++static int login_users(int32_t ids[PW_PAD_PS5_USERS])
++{
++    if(login_sleep_ns){struct timespec wait={0,login_sleep_ns};nanosleep(&wait,NULL);}
++    memcpy(ids,logged_in,sizeof(logged_in));return login_rc;
++}
+ static int opens,opens7;
+ static int pad_open(int32_t u,int32_t t,int32_t i,const void *p)
+ {assert(!t&&!i&&!p);opens++;if(u==7){opens7++;return -1;}return u==42?7:100+u;}
+@@ -65,6 +71,9 @@ int main(void)
+     other_count=0;
+     /* A failed sign-in list changes nothing; without the op, no players. */
+     login_rc=-1;assert(pw_pad_players_scan(&players,&title)==2);login_rc=0;
++    /* The sign-in list call is timed, for the title to log a slow one. */
++    login_sleep_ns=2000000;assert(pw_pad_players_scan(&players,&title)==2 && players.login_ns>=2000000u);
++    login_sleep_ns=0;assert(pw_pad_players_scan(&players,&title)==2 && players.login_ns<2000000u);
+     /* A pad that fails to open is tried once while its user stays signed
+      * in, and once more after they sign out and back in. */
+     sign_in(42,9,3,7);
+@@ -77,13 +86,13 @@ int main(void)
+     assert(pw_pad_players_scan(&players,&title)==2 && opens7==2);
+     PwPadPs5 bare=title;bare.ops.login_users=NULL;
+     none.failed[0]=7;pw_pad_players_init(&none);assert(none.failed[0]==-1 && none.failed[3]==-1);
+-    assert(pw_pad_players_scan(&none,&bare)==0 && !none.slot[0].opened);
++    assert(pw_pad_players_scan(&none,&bare)==0 && !none.slot[0].opened && none.login_ns==0);
+     /* A closed title pad opens no players. */
+     PwPadPs5 shut=title;shut.opened=0;
+     assert(pw_pad_players_scan(&none,&shut)==0);
+     pw_pad_players_close(&players);
+     assert(!players.slot[0].opened && !players.slot[1].opened && closed_count==3);
+     assert(pw_pad_ps5_close(&title)==PW_OK);
+-    puts("pad players passed: sign-in order, kept slots, sign-out and reuse, compatible vibration mode, reads, failed lists, failed opens");
++    puts("pad players passed: sign-in order, kept slots, sign-out and reuse, compatible vibration mode, reads, failed lists, failed opens, timed list");
+     return 0;
+ }
+-- 
+2.98.0
+

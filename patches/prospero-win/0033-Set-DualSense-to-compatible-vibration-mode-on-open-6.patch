@@ -1,0 +1,113 @@
+From 03f6d53321310ee04ecc383022e9e5f8f7741928 Mon Sep 17 00:00:00 2001
+From: Jonathan Litten <80136907+jonnylitten@users.noreply.github.com>
+Date: Sat, 17 Oct 2026 03:46:44 -0400
+Subject: [PATCH] Set DualSense to compatible vibration mode on open (#695)
+
+scePadSetVibration returns rc=0 but never moves the actuators, because
+a DualSense opens in advanced haptics mode (1); the classic dual-motor
+level path is only live in compatible mode (2). RetroArch's PS5 port
+documents and relies on the same scePadSetVibrationMode(handle, 2)
+call for this reason.
+
+pw_pad_ps5_open now calls it once, through an optional ops function
+pointer so host tests stay hermetic, right after scePadOpen succeeds.
+
+Co-authored-by: Claude Sonnet 5 <noreply@anthropic.com>
+Co-authored-by: Manuel Pereira <manuelpereiralds@gmail.com>
+(cherry picked from commit 14f106e043098c542e0b14707c8483c7fc1c4869)
+---
+ native/pw_pad_ps5.c     | 9 +++++++--
+ native/pw_pad_ps5.h     | 8 ++++++++
+ tests/test_pw_pad_ps5.c | 6 +++++-
+ 3 files changed, 20 insertions(+), 3 deletions(-)
+
+diff --git a/native/pw_pad_ps5.c b/native/pw_pad_ps5.c
+index 70bcec4..7d78824 100644
+--- a/native/pw_pad_ps5.c
++++ b/native/pw_pad_ps5.c
+@@ -19,6 +19,7 @@ extern int scePadOpen(int32_t,int32_t,int32_t,const void *);
+ extern int scePadRead(int32_t,PwPadPs5Data *,int32_t);
+ extern int scePadClose(int32_t);
+ extern int scePadSetVibration(int32_t,const uint8_t *);
++extern int scePadSetVibrationMode(int32_t,int32_t);
+ extern int sceUserServiceGetLoginUserIdList(int32_t *);
+ static int platform_user_initialize(const void *p){return sceUserServiceInitialize(p);}
+ static int platform_foreground_user(int32_t *u){return sceUserServiceGetForegroundUser(u);}
+@@ -32,6 +33,7 @@ static int platform_pad_close(int32_t h){return scePadClose(h);}
+ static int platform_pad_set_vibration(int32_t h,const uint8_t m[2]){return scePadSetVibration(h,m);}
+ static int platform_login_users(int32_t ids[PW_PAD_PS5_USERS])
+ {return sceUserServiceGetLoginUserIdList(ids);}
++static int platform_pad_set_vibration_mode(int32_t h,int32_t m){return scePadSetVibrationMode(h,m);}
+ #endif
+ 
+ int pw_pad_ps5_platform_ops(PwPadPs5Ops *ops)
+@@ -43,7 +45,7 @@ int pw_pad_ps5_platform_ops(PwPadPs5Ops *ops)
+     *ops=(PwPadPs5Ops){platform_user_initialize,platform_foreground_user,
+         platform_user_terminate,platform_pad_init,platform_pad_open,
+         platform_pad_read,platform_pad_close,platform_pad_set_vibration,
+-        platform_login_users};return PW_OK;
++        platform_login_users,platform_pad_set_vibration_mode};return PW_OK;
+ #endif
+ }
+ 
+@@ -73,7 +75,10 @@ int pw_pad_ps5_open(PwPadPs5 *pad,const PwPadPs5Ops *ops,
+     pad->pad_init_rc=pad->ops.pad_init();if(pad->pad_init_rc<0)goto failed;
+     pad->pad_handle=pad->ops.pad_open(pad->user_id,0,0,NULL);
+     if(pad->pad_handle<0)goto failed;
+-    pad->opened=1;centre_analog(pad);return PW_OK;
++    pad->opened=1;centre_analog(pad);
++    if(pad->ops.pad_set_vibration_mode)
++        pad->ops.pad_set_vibration_mode(pad->pad_handle,PW_PAD_PS5_VIBRATION_COMPATIBLE);
++    return PW_OK;
+ failed:
+     if(pad->owns_user_service){pad->terminate_rc=pad->ops.user_terminate();pad->owns_user_service=0;}
+     return PW_ERR_STATE;
+diff --git a/native/pw_pad_ps5.h b/native/pw_pad_ps5.h
+index 2937531..50af0a9 100644
+--- a/native/pw_pad_ps5.h
++++ b/native/pw_pad_ps5.h
+@@ -30,8 +30,16 @@ typedef struct PwPadPs5Ops {
+     /* Optional: sceUserServiceGetLoginUserIdList, the signed-in users' ids
+      * (-1 for an empty slot), NULL if none. */
+     int (*login_users)(int32_t ids[PW_PAD_PS5_USERS]);
++    /* Optional: scePadSetVibrationMode(handle, mode). A DualSense opens in
++     * advanced haptics mode, where scePadSetVibration's motor levels move
++     * nothing; called with PW_PAD_PS5_VIBRATION_COMPATIBLE right after open
++     * so the classic dual-motor path actually drives the actuators. NULL
++     * if unavailable; its result is not fatal to opening the pad. */
++    int (*pad_set_vibration_mode)(int32_t,int32_t);
+ } PwPadPs5Ops;
+ 
++enum { PW_PAD_PS5_VIBRATION_COMPATIBLE=2 };
++
+ typedef struct PwPadPs5 {
+     PwPad core;PwPadPs5Ops ops;int32_t user_id,pad_handle;
+     int user_initialize_rc,pad_init_rc,close_rc,terminate_rc,last_read_rc;
+diff --git a/tests/test_pw_pad_ps5.c b/tests/test_pw_pad_ps5.c
+index 9b464e2..d61c921 100644
+--- a/tests/test_pw_pad_ps5.c
++++ b/tests/test_pw_pad_ps5.c
+@@ -22,8 +22,11 @@ static int pad_set_vibration(int32_t h,const uint8_t m[2])
+ static int32_t signed_in[PW_PAD_PS5_USERS]={42,-1,-1,-1};static int login_rc;
+ static int login_users(int32_t ids[PW_PAD_PS5_USERS])
+ {memcpy(ids,signed_in,sizeof(signed_in));return login_rc;}
++static int vibration_mode_calls,vibration_mode_seen;
++static int pad_set_vibration_mode(int32_t h,int32_t m)
++{assert(h==7);vibration_mode_calls++;vibration_mode_seen=m;return 0;}
+ static const PwPadPs5Ops ops={user_initialize,foreground,terminate,pad_init,pad_open,pad_read,pad_close,
+-                              pad_set_vibration,login_users};
++                              pad_set_vibration,login_users,pad_set_vibration_mode};
+ enum { CREATE=0x1,L1=0x400 };
+ static const PwPadKeyMap map[]={{L1,'Z',0,0,"left-flipper"}};
+ 
+@@ -33,6 +36,7 @@ int main(void)
+     assert(pw_pad_ps5_open(&pad,&ops,map,1)==PW_OK && pad.opened && pad.pad_handle==7);
+     assert(pad.left_stick.x==0x80 && pad.right_stick.y==0x80 && !pad.l2 && !pad.r2);
+     assert(init_calls==1&&foreground_calls==1&&pad_init_calls==1&&open_calls==1);
++    assert(vibration_mode_calls==1 && vibration_mode_seen==PW_PAD_PS5_VIBRATION_COMPATIBLE);
+     fixture[0]=(PwPadPs5Data){.buttons=L1|CREATE,.connected=1,.timestamp=1000,.connected_count=1};
+     fixture_count=1;assert(pw_pad_ps5_read(&pad)==PW_OK);
+     assert(pad.connected_samples==1 && pad.core.pressed_edges==(L1|CREATE));
+-- 
+2.98.0
+

@@ -1,4 +1,4 @@
-From c8b4854a8fd371e9a087073dee87606b84bc665b Mon Sep 17 00:00:00 2001
+From b9804b83dd6d352db9eddbffde3eeb8b80d177bc Mon Sep 17 00:00:00 2001
 From: =?UTF-8?q?Barbaros=20G=C3=B6ren?=
  <20913374+7tg@users.noreply.github.com>
 Date: Thu, 22 Oct 2026 17:08:51 +0300
@@ -67,7 +67,7 @@ index 9dcc796..b72de8f 100644
  	test_pw_guest_fp test_pw_vm test_pw_x86_block test_pw_x86_flat test_pw_x86_cache test_pw_x86_code_pages test_pw_wow_smc_pages test_pw_wow_thread_budget test_pw_wow_tsc_clock test_pw_wow_call_top \
  	test_pw_x86_engine test_pw_x86_chaining test_pw_x86_residency test_pw_x86_global_residency test_pw_x86_reencode test_pw_x86_smc test_pw_x86_fault_markers test_pw_x86_lazyflags \
 diff --git a/PUBLICATION_ALLOWLIST.txt b/PUBLICATION_ALLOWLIST.txt
-index e25a352..18e3364 100644
+index ba650ad..fc64a2c 100644
 --- a/PUBLICATION_ALLOWLIST.txt
 +++ b/PUBLICATION_ALLOWLIST.txt
 @@ -39,6 +39,7 @@ native/pw_videoout_ps5.c
@@ -78,7 +78,7 @@ index e25a352..18e3364 100644
  native/ps5log/ps5log.c
  native/ps5log/ps5log.h
  native/ps5log/ps5log_ps5_net.c
-@@ -305,6 +306,14 @@ tests/test_pw_hid.c
+@@ -304,6 +305,14 @@ tests/test_pw_hid.c
  native/pw_hid_ps5.c
  native/pw_hid_ps5.h
  tests/test_pw_hid_ps5.c
@@ -256,7 +256,7 @@ index 0000000..ddb580b
 + * payload SDK has libSceImeDialog but not libSceCommonDialog). */
 +int sceCommonDialogInitialize(void){return -1;}
 diff --git a/native/wine64_main.c b/native/wine64_main.c
-index 7f0624c..f4bc3ab 100644
+index ac9d8da..69db42c 100644
 --- a/native/wine64_main.c
 +++ b/native/wine64_main.c
 @@ -35,12 +35,15 @@
@@ -275,7 +275,7 @@ index 7f0624c..f4bc3ab 100644
  #include "pw_wine_display.h"
  #include "../include/prospero_win.h"
  
-@@ -1026,12 +1029,20 @@ int main(int argc, char **argv)
+@@ -1027,12 +1030,20 @@ int main(int argc, char **argv)
      PwPadPs5Ops pad_ops;
      int status, video_status = PW_ERR_STATE, pad_status = PW_ERR_STATE, hid_status = PW_ERR_STATE;
      uint64_t close_requested = 0, combo_ticks = 0, started = now_ns();
@@ -337,16 +337,12 @@ index 7f0624c..f4bc3ab 100644
          /* XInput controller 0: the DualSense, and in a script build the
           * macro's controller added to it, every frame, so a scripted press
           * stays down until its release. */
-@@ -1421,6 +1466,7 @@ int main(int argc, char **argv)
+@@ -1421,11 +1466,12 @@ int main(int argc, char **argv)
              scripted = script_input.pad_events != 0;
              connected = pw_wine_script_pad(&state, connected, &script_pad, scripted);
  #endif
 +            if (withheld & PW_IME_CHORD_TRIANGLE) state.buttons &= (uint16_t)~0x8000u;   /* XINPUT_GAMEPAD_Y */
              if (pad_read || scripted) set_pad(connected ? &state : NULL);
-         }
-         /* XInput controllers 1..3: the other signed-in users' DualSenses. A
-@@ -1444,8 +1490,8 @@ int main(int argc, char **argv)
-             }
          }
          if (pad_read) {
 -            size_t count = pw_wine_game_inputs(&game_input, pad.core.pressed_edges,
@@ -689,5 +685,5 @@ index 0906df9..f84a104 100755
  "$tool" self --sign --in "$build/eboot.elf" --out "$dist/eboot.bin" \
      --magic 0x1D3D154F
 -- 
-2.56.0
+2.98.0
 

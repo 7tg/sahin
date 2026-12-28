@@ -1,0 +1,134 @@
+From efbb0c5f748e62264973b927c8708a7f89928df3 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Barbaros=20G=C3=B6ren?=
+ <20913374+7tg@users.noreply.github.com>
+Date: Wed, 28 Oct 2026 17:49:46 +0300
+Subject: [PATCH] #713 Address review: the sink notes which controllers the
+ game asked for
+
+pw_wine_pad_at sets bit index in a mask under the sink lock for every valid index, and pw_wine_pads_wanted returns it; the mask never clears. The title can open the other users' pads only once a game asks for controllers 1..3. The function joins the Wine export list so pw_prx_lookup finds it, and the test and the build doc cover it.
+---
+ docs/WINE_PS5_BUILD.md    |  8 +++++---
+ tests/test_pw_wine_sink.c |  6 ++++++
+ tools/build_wine_ps5.sh   |  2 +-
+ wine/ps5/pw_wine_sink.c   | 11 +++++++++++
+ wine/ps5/pw_wine_sink.h   |  3 +++
+ 5 files changed, 26 insertions(+), 4 deletions(-)
+
+diff --git a/docs/WINE_PS5_BUILD.md b/docs/WINE_PS5_BUILD.md
+index 207e5a8..22496bb 100644
+--- a/docs/WINE_PS5_BUILD.md
++++ b/docs/WINE_PS5_BUILD.md
+@@ -84,7 +84,7 @@ before evaluating a candidate built from that cache.
+ | 0457 | `win32u`: the WoW64 placed-map check reads its properties through `vkGetPhysicalDeviceProperties2KHR`; the core entry point is NULL on win32u's Vulkan 1.0 instances, so a host with `VK_EXT_map_memory_placed` (RADV) crashed every 32-bit process |
+ | 0460 | `win32u`: the PS5 user driver's Vulkan driver: a win32 surface becomes a host display-plane surface in the display's native mode, after the title releases its video output (before the first display query); installing the driver from Vulkan's initialisation does not refresh the display cache, which would wait on that initialisation |
+ | 0470 | `xinput`: controller 0 is the PS5 title's, read through a Unix library (`xinput1_3.so`) from the title's sink; elsewhere xinput uses HID as before; see [XInput controller](#xinput-controller) |
+-| 0471 | `xinput`: controllers 1..3 are read from the title's sink as well, through `pw_wine_pad_at` and `pw_wine_set_rumble_at`; a slot the title never fills reads as disconnected; see [XInput controller](#xinput-controller) |
++| 0471 | `xinput`: controllers 1..3 are read from the title's sink as well, through `pw_wine_pad_at` and `pw_wine_set_rumble_at`; a slot the title never fills reads as disconnected; the sink records which indexes the game asked for, and `pw_wine_pads_wanted` reports them, so the title opens the other users' pads only once a game asks for controllers 1..3; see [XInput controller](#xinput-controller) |
+ | 0500 | `ntdll`: signal context at `ucontext`+64 (measured); GS = TEB through `sysarch`; FS stays the libc TLS base, so the syscall dispatcher never switches it; no LDT for WoW64 threads |
+ | 0501 | `ntdll`: a signal's FP state is read at `ucontext`+320, where the PS5 kernel keeps its FXSAVE image (32 bytes past the SDK's `mc_fpstate`), with the XSAVE header and YMM upper halves after it (measured); a handled exception's `CONTEXT` used to carry MXCSR 0 and shifted XMM registers |
+ | 0510 | `ntdll`: 16 KiB host pages under 4 KiB Windows pages, reusing the large-host-page path of `virtual.c` |
+@@ -564,8 +564,10 @@ the title's DualSense instead:
+   the Unix library also find `pw_wine_pad_at` and `pw_wine_set_rumble_at`,
+   and report controllers 1..3 from slots 1..3, each with its own rumble.
+   The title fills them with `pw_wine_set_pad_at`; one it never fills reads
+-  as disconnected. `pw_wine_set_pad` and the other unnumbered calls are
+-  controller 0's.
++  as disconnected. The sink records which indexes the game asked for, and
++  `pw_wine_pads_wanted` reports them, so the title opens the other users'
++  pads only once a game asks for controllers 1..3. `pw_wine_set_pad` and
++  the other unnumbered calls are controller 0's.
+ - The PRX stage links `xinput1_3.prx`. Its descriptor exports
+   `__wine_unix_call_funcs` and `__wine_unix_call_wow64_funcs`, and it
+   imports ntdll's `dlsym`, like `wowprospero.prx`.
+diff --git a/tests/test_pw_wine_sink.c b/tests/test_pw_wine_sink.c
+index 595f01d..940e11f 100644
+--- a/tests/test_pw_wine_sink.c
++++ b/tests/test_pw_wine_sink.c
+@@ -269,11 +269,16 @@ int main(void)
+ 
+     /* Controllers 1..3: their own state, packets and rumble; 0 is the pad above. */
+     PwWinePad second=pad;second.buttons=0x4000;
++    /* Controller 0 was asked about above; the sink notes each index asked for. */
++    assert(pw_wine_pads_wanted()==0x1u);
+     assert(!pw_wine_pad_at(1,&got) && got.connected==0);
++    assert(pw_wine_pads_wanted()==0x3u);
+     pw_wine_set_pad_at(1,&second);
+     assert(pw_wine_pad_at(1,&got) && got.packet==1 && got.buttons==0x4000);
+     assert(pw_wine_pad_at(0,&got) && got.packet==9 && got.thumb_ry==4);
++    assert(pw_wine_pads_wanted()==0x3u);
+     assert(!pw_wine_pad_at(2,&got) && !pw_wine_pad_at(3,&got));
++    assert(pw_wine_pads_wanted()==0xfu);
+     pw_wine_set_pad_at(1,NULL);assert(!pw_wine_pad_at(1,&got));
+     assert(pw_wine_pad(&got) && got.packet==9);
+     pw_wine_set_rumble_at(3,500,600);
+@@ -282,6 +287,7 @@ int main(void)
+     /* No controller past the fourth. */
+     pw_wine_set_pad_at(PW_WINE_PADS,&second);pw_wine_set_rumble_at(PW_WINE_PADS,1,1);
+     assert(!pw_wine_pad_at(PW_WINE_PADS,&got) && got.connected==0);
++    assert(pw_wine_pads_wanted()==0xfu);
+     assert(!pw_wine_rumble_at(PW_WINE_PADS,&left,&right));
+     test_display_release();
+     return 0;
+diff --git a/tools/build_wine_ps5.sh b/tools/build_wine_ps5.sh
+index 2b2b320..f0ca902 100755
+--- a/tools/build_wine_ps5.sh
++++ b/tools/build_wine_ps5.sh
+@@ -407,7 +407,7 @@ if [ "$prx_status" = 0 ]; then
+         pw_wine_set_present_sink pw_wine_post_input pw_wine_sink_stats \
+         pw_wine_present pw_wine_next_input pw_wine_input_fd \
+         pw_wine_set_pad pw_wine_rumble pw_wine_pad pw_wine_set_rumble \
+-        pw_wine_set_pad_at pw_wine_rumble_at pw_wine_pad_at pw_wine_set_rumble_at \
++        pw_wine_set_pad_at pw_wine_rumble_at pw_wine_pad_at pw_wine_set_rumble_at pw_wine_pads_wanted \
+         pw_wine_set_audio_sink pw_wine_audio_available pw_wine_audio_output \
+         __wine_virtual_stats __wine_virtual_fault_top __wine_ps5_set_output_sink __wine_ps5_memory_stats pw_cwd_set \
+         __wine_ps5_set_segv_hook __wine_ps5_set_segv_unresolved_hook pw_wine_set_display_release pw_wine_release_display \
+diff --git a/wine/ps5/pw_wine_sink.c b/wine/ps5/pw_wine_sink.c
+index 8a599f4..19785f8 100644
+--- a/wine/ps5/pw_wine_sink.c
++++ b/wine/ps5/pw_wine_sink.c
+@@ -19,6 +19,7 @@ static pthread_once_t wake_once=PTHREAD_ONCE_INIT;
+ static int wake[2]={-1,-1};
+ static PwWinePad pad_state[PW_WINE_PADS];
+ static uint32_t rumble_left[PW_WINE_PADS],rumble_right[PW_WINE_PADS],rumble_changed[PW_WINE_PADS];
++static uint32_t pads_wanted;
+ /* Audio has its own lock: its sink blocks for a grain, which must not hold
+  * up frames or input. */
+ static pthread_mutex_t audio_lock=PTHREAD_MUTEX_INITIALIZER;
+@@ -193,6 +194,7 @@ int pw_wine_pad_at(uint32_t index,PwWinePad *pad)
+     if(!pad)return 0;
+     if(index>=PW_WINE_PADS){memset(pad,0,sizeof(*pad));return 0;}
+     pthread_mutex_lock(&lock);
++    pads_wanted|=1u<<index;
+     connected=pad_state[index].connected!=0;
+     if(connected)*pad=pad_state[index];
+     else memset(pad,0,sizeof(*pad));
+@@ -224,3 +226,12 @@ int pw_wine_rumble_at(uint32_t index,uint32_t *left,uint32_t *right)
+     return changed;
+ }
+ int pw_wine_rumble(uint32_t *left,uint32_t *right){return pw_wine_rumble_at(0,left,right);}
++uint32_t pw_wine_pads_wanted(void)
++{
++    uint32_t wanted;
++    pthread_mutex_lock(&lock);
++    wanted=pads_wanted;
++    pthread_mutex_unlock(&lock);
++    return wanted;
++}
++
+diff --git a/wine/ps5/pw_wine_sink.h b/wine/ps5/pw_wine_sink.h
+index bc24463..3fc2ebb 100644
+--- a/wine/ps5/pw_wine_sink.h
++++ b/wine/ps5/pw_wine_sink.h
+@@ -81,6 +81,9 @@ int pw_wine_rumble(uint32_t *left,uint32_t *right);
+  * read as disconnected); the calls above are controller 0's. */
+ void pw_wine_set_pad_at(uint32_t index,const PwWinePad *pad);
+ int pw_wine_rumble_at(uint32_t index,uint32_t *left,uint32_t *right);
++/* Bit i set once the game asked about controller i (pw_wine_pad_at); the
++ * title opens the other users' pads only then. */
++uint32_t pw_wine_pads_wanted(void);
+ 
+ /* Driver side. -1 when no sink is set or the arguments are invalid. */
+ int pw_wine_present(const void *bgra,uint32_t width,uint32_t height,uint32_t stride);
+-- 
+2.98.0
+

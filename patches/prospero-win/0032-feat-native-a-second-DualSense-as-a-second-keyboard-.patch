@@ -1,0 +1,619 @@
+From 6aa84100f59d1f98b6b7cfa863d18cc245dd3762 Mon Sep 17 00:00:00 2001
+From: Andrei Kvapil <kvapss@gmail.com>
+Date: Sat, 17 Oct 2026 12:39:41 +0500
+Subject: [PATCH] feat(native): a second DualSense as a second keyboard player
+ (#427)
+
+* feat(native): a second DualSense as a second keyboard player
+
+A profile's [input] can name player2 = <preset>. The title then opens
+the pad of another signed-in user (sceUserServiceGetLoginUserIdList),
+retrying every few seconds while none is, and turns its buttons into
+keys through that preset, beside the first pad's. Local multiplayer
+games that share one PC keyboard, such as Atomic Bomberman's two key
+sets, get a controller per player.
+
+Keys only for now: the second pad is never an XInput controller, never
+moves the pointer, and closing the game and rumble stay the first
+pad's.
+
+Assisted-by: LLM
+Signed-off-by: Andrei Kvapil <kvapss@gmail.com>
+
+* feat(pw_install): pass a recipe's player2 preset to the profile
+
+A recipe's prospero.input block may name player2, which becomes the
+profile's [input] player2 line. CONTROLS.md describes the second
+player's pad.
+
+Assisted-by: LLM
+Signed-off-by: Andrei Kvapil <kvapss@gmail.com>
+
+* fix(native): read player 2's pad on its own and keep it to keys
+
+The second pad's read and its sign-in retry sat inside the first pad's
+read, so player 2 stopped whenever pad 1's read failed. It now runs
+after it on its own. A player2 preset's mouse buttons and stick are
+dropped, as the docs say, since the pointer is the first player's. And
+with more than one other user signed in, a pick that shows no
+controller for three seconds, or loses it, is closed and the next
+signed-in user tried.
+
+Assisted-by: LLM
+Signed-off-by: Andrei Kvapil <kvapss@gmail.com>
+
+* test(pw_install): a recipe's player2 reaches the profile
+
+Assisted-by: LLM
+Signed-off-by: Andrei Kvapil <kvapss@gmail.com>
+
+---------
+
+Signed-off-by: Andrei Kvapil <kvapss@gmail.com>
+(cherry picked from commit 2366296cb4fc279a29f33dd7d2271d9136ccb58b)
+---
+ docs/CONTROLS.md             | 22 ++++++++++++++++
+ native/pw_pad_ps5.c          | 29 ++++++++++++++++++++-
+ native/pw_pad_ps5.h          | 14 +++++++++-
+ native/pw_wine_library.c     | 46 +++++++++++++++++++++++----------
+ native/pw_wine_library.h     |  4 +++
+ native/wine64_main.c         | 50 ++++++++++++++++++++++++++++++++++++
+ src/pw_game_profile.c        | 32 ++++++++++++++++-------
+ src/pw_game_profile.h        |  3 +++
+ tests/test_pw_game_profile.c |  8 ++++++
+ tests/test_pw_install.py     |  4 +--
+ tests/test_pw_pad_ps5.c      | 43 ++++++++++++++++++++++++++++---
+ tests/test_pw_wine_library.c | 11 +++++++-
+ tools/pw_install.py          |  2 +-
+ 13 files changed, 236 insertions(+), 32 deletions(-)
+
+diff --git a/docs/CONTROLS.md b/docs/CONTROLS.md
+index ee903b4..0ec0181 100644
+--- a/docs/CONTROLS.md
++++ b/docs/CONTROLS.md
+@@ -103,6 +103,28 @@ preset instead. Keyboard and mouse input through DirectInput should work,
+ since it comes from the same place as normal Windows input, but it hasn't
+ been tested.
+ 
++### A second player
++
++A game that two people play on one PC keyboard, each with their own keys,
++can give the second player a DualSense too. The profile names a second
++keyboard preset in its `[input]` section:
++
++```ini
++[input]
++preset = atomic-bomberman
++player2 = atomic-bomberman-p2
++```
++
++The second DualSense has to be signed in as another PS5 user (a second
++account or a guest): the app opens the pad of a signed-in user other than
++the one who started it, and looks again every few seconds while there is
++none, so the second player can sign in after the game has started. With
++more users signed in, a pick that shows no controller for a few seconds,
++or loses it, makes way for the next user. Its buttons send keys through
++`player2`'s preset only: it never acts as an Xbox controller, the preset's
++mouse buttons and `mouse` stick are ignored, and closing the game with
++Options + Create stays the first player's.
++
+ ## Closing a game
+ 
+ Hold **Options + Create** for a second on the DualSense. The game is asked
+diff --git a/native/pw_pad_ps5.c b/native/pw_pad_ps5.c
+index 74fa4c2..70bcec4 100644
+--- a/native/pw_pad_ps5.c
++++ b/native/pw_pad_ps5.c
+@@ -19,6 +19,7 @@ extern int scePadOpen(int32_t,int32_t,int32_t,const void *);
+ extern int scePadRead(int32_t,PwPadPs5Data *,int32_t);
+ extern int scePadClose(int32_t);
+ extern int scePadSetVibration(int32_t,const uint8_t *);
++extern int sceUserServiceGetLoginUserIdList(int32_t *);
+ static int platform_user_initialize(const void *p){return sceUserServiceInitialize(p);}
+ static int platform_foreground_user(int32_t *u){return sceUserServiceGetForegroundUser(u);}
+ static int platform_user_terminate(void){return sceUserServiceTerminate();}
+@@ -29,6 +30,8 @@ static int platform_pad_read(int32_t h,PwPadPs5Data *s,int32_t n)
+ {return scePadRead(h,s,n);}
+ static int platform_pad_close(int32_t h){return scePadClose(h);}
+ static int platform_pad_set_vibration(int32_t h,const uint8_t m[2]){return scePadSetVibration(h,m);}
++static int platform_login_users(int32_t ids[PW_PAD_PS5_USERS])
++{return sceUserServiceGetLoginUserIdList(ids);}
+ #endif
+ 
+ int pw_pad_ps5_platform_ops(PwPadPs5Ops *ops)
+@@ -39,7 +42,8 @@ int pw_pad_ps5_platform_ops(PwPadPs5Ops *ops)
+ #else
+     *ops=(PwPadPs5Ops){platform_user_initialize,platform_foreground_user,
+         platform_user_terminate,platform_pad_init,platform_pad_open,
+-        platform_pad_read,platform_pad_close,platform_pad_set_vibration};return PW_OK;
++        platform_pad_read,platform_pad_close,platform_pad_set_vibration,
++        platform_login_users};return PW_OK;
+ #endif
+ }
+ 
+@@ -75,6 +79,29 @@ failed:
+     return PW_ERR_STATE;
+ }
+ 
++int pw_pad_ps5_open_other(PwPadPs5 *pad,const PwPadPs5 *first,int32_t after,
++                          const PwPadKeyMap *map,size_t map_count)
++{
++    int32_t ids[PW_PAD_PS5_USERS];
++    if(!pad || !first || !first->opened || !valid_ops(&first->ops))return PW_ERR_PRECONDITION;
++    memset(pad,0,sizeof(*pad));pad->ops=first->ops;pad->user_id=-1;pad->pad_handle=-1;
++    pad->close_rc=INT_MIN;pad->terminate_rc=INT_MIN;
++    if(!pad->ops.login_users)return PW_ERR_UNSUPPORTED;
++    int status=pw_pad_init(&pad->core,map,map_count);if(status!=PW_OK)return status;
++    for(int i=0;i<PW_PAD_PS5_USERS;i++)ids[i]=-1;
++    if(pad->ops.login_users(ids)<0)return PW_ERR_STATE;
++    int start=0;
++    for(int i=0;i<PW_PAD_PS5_USERS;i++)if(after>=0 && ids[i]==after){start=i+1;break;}
++    for(int k=0;k<PW_PAD_PS5_USERS && pad->user_id<0;k++) {
++        int i=(start+k)%PW_PAD_PS5_USERS;
++        if(ids[i]>=0 && ids[i]!=first->user_id)pad->user_id=ids[i];
++    }
++    if(pad->user_id<0)return PW_ERR_NOT_FOUND;
++    pad->pad_handle=pad->ops.pad_open(pad->user_id,0,0,NULL);
++    if(pad->pad_handle<0)return PW_ERR_STATE;
++    pad->opened=1;centre_analog(pad);return PW_OK;
++}
++
+ /* One native read converted to samples; count<0 reports a read error. */
+ static int read_batch(PwPadPs5 *pad,PwPadSample samples[PW_PAD_PS5_BATCH])
+ {
+diff --git a/native/pw_pad_ps5.h b/native/pw_pad_ps5.h
+index 302d057..2937531 100644
+--- a/native/pw_pad_ps5.h
++++ b/native/pw_pad_ps5.h
+@@ -4,7 +4,7 @@
+ #include "../src/pw_pad.h"
+ #include <stdint.h>
+ 
+-enum { PW_PAD_PS5_BATCH=64 };
++enum { PW_PAD_PS5_BATCH=64,PW_PAD_PS5_USERS=4 };
+ typedef struct PwPadPs5Stick { uint8_t x,y; } PwPadPs5Stick;
+ typedef struct PwPadPs5Touch { uint16_t x,y;uint8_t finger,reserved[3]; } PwPadPs5Touch;
+ typedef struct PwPadPs5TouchData {
+@@ -27,6 +27,9 @@ typedef struct PwPadPs5Ops {
+     int (*pad_close)(int32_t);
+     /* Optional: scePadSetVibration(handle, {large, small}), NULL if none. */
+     int (*pad_set_vibration)(int32_t,const uint8_t motors[2]);
++    /* Optional: sceUserServiceGetLoginUserIdList, the signed-in users' ids
++     * (-1 for an empty slot), NULL if none. */
++    int (*login_users)(int32_t ids[PW_PAD_PS5_USERS]);
+ } PwPadPs5Ops;
+ 
+ typedef struct PwPadPs5 {
+@@ -47,6 +50,15 @@ typedef struct PwPadPs5 {
+ 
+ int pw_pad_ps5_platform_ops(PwPadPs5Ops *);
+ int pw_pad_ps5_open(PwPadPs5 *,const PwPadPs5Ops *,const PwPadKeyMap *,size_t);
++/* The pad of a signed-in user other than first's, for a second local
++ * player: the first such user after `after` in the sign-in list, going
++ * round (after<0: from the start), so a caller whose pick has no controller
++ * can try the next user. first must be open; the user service stays
++ * first's. PW_OK, PW_ERR_UNSUPPORTED without a login_users op,
++ * PW_ERR_NOT_FOUND when no other user is signed in, PW_ERR_STATE when that
++ * user's pad does not open. */
++int pw_pad_ps5_open_other(PwPadPs5 *,const PwPadPs5 *first,int32_t after,
++                          const PwPadKeyMap *,size_t);
+ /* Held buttons, edges, sticks and triggers from the pending samples. */
+ int pw_pad_ps5_read(PwPadPs5 *);
+ int pw_pad_ps5_close(PwPadPs5 *);
+diff --git a/native/pw_wine_library.c b/native/pw_wine_library.c
+index a2b28e3..b461285 100644
+--- a/native/pw_wine_library.c
++++ b/native/pw_wine_library.c
+@@ -195,27 +195,47 @@ const PwGameProfile *pw_wine_library_find(const PwWineLibrary *library, const ch
+     return NULL;
+ }
+ 
+-int pw_wine_library_input(const PwGameProfile *profile, const char *root, PwGameInput *input)
++/* input/<name>.input under root, parsed into input. */
++static int load_preset(const char *root, const char *name, PwGameInput *input)
+ {
+     static uint8_t text[PW_APP_PROFILE_MAX_BYTES + 1];
+     char path[PW_WINE_LIBRARY_PATH + PW_WINE_LIBRARY_NAME];
++    ssize_t length;
++
++    if (snprintf(path, sizeof(path), "%s/input/%s.input", root, name) >= (int)sizeof(path))
++        return PW_ERR_LIMIT;
++    if ((length = read_file(path, text, sizeof(text) - 1)) < 0) return PW_ERR_NOT_FOUND;
++    if (length >= (ssize_t)sizeof(text) - 1) return PW_ERR_LIMIT;
++    return pw_game_input_parse(text, (size_t)length, input);
++}
++
++int pw_wine_library_input(const PwGameProfile *profile, const char *root, PwGameInput *input)
++{
+     int status = PW_OK;
+ 
+     if (!profile || !root || !input) return PW_ERR_PRECONDITION;
+     pw_game_input_init(input);
+-    if (profile->input.preset[0]) {
+-        ssize_t length;
+-        if (snprintf(path, sizeof(path), "%s/input/%s.input", root, profile->input.preset) >=
+-            (int)sizeof(path))
+-            status = PW_ERR_LIMIT;
+-        else if ((length = read_file(path, text, sizeof(text) - 1)) < 0)
+-            status = PW_ERR_NOT_FOUND;
+-        else if (length >= (ssize_t)sizeof(text) - 1)
+-            status = PW_ERR_LIMIT;
+-        else
+-            status = pw_game_input_parse(text, (size_t)length, input);
+-    }
++    if (profile->input.preset[0]) status = load_preset(root, profile->input.preset, input);
+     pw_game_input_overlay(input, &profile->input);
+     pw_game_input_default_mode(input);
+     return status;
+ }
++
++int pw_wine_library_player2_input(const PwGameProfile *profile, const char *root,
++                                  PwGameInput *input)
++{
++    int status;
++
++    if (!profile || !root || !input) return PW_ERR_PRECONDITION;
++    pw_game_input_init(input);
++    if (!profile->input.player2[0]) return PW_ERR_NOT_FOUND;
++    status = load_preset(root, profile->input.player2, input);
++    /* Only keys for now: a second XInput controller needs the sink's pad
++     * state per controller, and the pointer is the first player's, so the
++     * preset's mouse buttons and stick are dropped. */
++    input->mode = PW_GAME_INPUT_KEYBOARD;
++    input->mouse = PW_GAME_STICK_NONE;
++    for (size_t i = 0; i < sizeof(input->bindings) / sizeof(input->bindings[0]); i++)
++        if (input->bindings[i].kind == PW_GAME_BIND_MOUSE) input->bindings[i].kind = PW_GAME_BIND_NONE;
++    return status;
++}
+diff --git a/native/pw_wine_library.h b/native/pw_wine_library.h
+index d958561..b47ab9a 100644
+--- a/native/pw_wine_library.h
++++ b/native/pw_wine_library.h
+@@ -47,6 +47,10 @@ const PwGameProfile *pw_wine_library_find(const PwWineLibrary *library, const ch
+  * missing or refused preset leaves only the profile's lines; the status
+  * says why. */
+ int pw_wine_library_input(const PwGameProfile *profile, const char *root, PwGameInput *input);
++/* The second DualSense's input: the profile's [input] player2 preset, in
++ * keyboard mode. PW_ERR_NOT_FOUND when the profile names none. */
++int pw_wine_library_player2_input(const PwGameProfile *profile, const char *root,
++                                  PwGameInput *input);
+ 
+ /* The names in a buffer of FreeBSD 11 directory records (struct dirent:
+  * u32 fileno, u16 reclen, u8 type, u8 namlen, name): calls found(name,
+diff --git a/native/wine64_main.c b/native/wine64_main.c
+index ef728d8..ac9d8da 100644
+--- a/native/wine64_main.c
++++ b/native/wine64_main.c
+@@ -1008,6 +1008,11 @@ int main(int argc, char **argv)
+     static PwPadPs5 pad;
+     static PwHidPs5 hid;
+     static PwGameInput game_input;
++    /* [input] player2: a second signed-in user's DualSense as more keys. */
++    static PwPadPs5 pad2;
++    static PwGameInput game_input2;
++    int player2 = 0, pad2_status = PW_ERR_NOT_FOUND;
++    uint64_t pad2_seen = 0;   /* the tick pad 2 last reported a controller */
+     const PwGameProfile *game = NULL;
+     int scaling = PW_PRESENT_SCALE_FIT;
+     PwWinePointer pointer = { 0, 0 };
+@@ -1064,6 +1069,11 @@ int main(int argc, char **argv)
+     snprintf(radv_cache, sizeof(radv_cache), "%s/cache/radv", library_root);
+     if (game) {
+         int input_status = pw_wine_library_input(game, library_root, &game_input);
++        int input2_status = pw_wine_library_player2_input(game, library_root, &game_input2);
++        player2 = input2_status == PW_OK;
++        if (input2_status != PW_ERR_NOT_FOUND)
++            PS5LOG_LOG("PW_WINE64 player2 preset=%s input=%s", game->input.player2,
++                       pw_result_name(input2_status));
+         scaling = (int)game->display.scaling;
+         if (game->display.view == PW_GAME_VIEW_DESKTOP) snprintf(view, sizeof(view), "desktop");
+         if (game->display.width) {
+@@ -1261,6 +1271,9 @@ int main(int argc, char **argv)
+         if (pad_status == PW_OK)
+             pad_status = pw_pad_ps5_open(&pad, &pad_ops, pad_open_map,
+                                          sizeof(pad_open_map) / sizeof(pad_open_map[0]));
++        if (player2 && pad_status == PW_OK)
++            pad2_status = pw_pad_ps5_open_other(&pad2, &pad, -1, pad_open_map,
++                                                sizeof(pad_open_map) / sizeof(pad_open_map[0]));
+         /* A USB keyboard and mouse, the foreground user's, as the pad's. */
+         if (post_input) {
+             int32_t user = pad_status == PW_OK ? pad.user_id : -1;
+@@ -1289,6 +1302,9 @@ int main(int argc, char **argv)
+                    set_pad != NULL,
+                    pw_result_name(video_status),
+                    pw_result_name(pad_status), pw_result_name(hid_status));
++        if (player2)
++            PS5LOG_LOG("PW_WINE64 pad2 status=%s user=%d", pw_result_name(pad2_status),
++                       (int)pad2.user_id);
+         {
+             void (*set_audio)(PwWineAudioSink, void *) = (void (*)(PwWineAudioSink, void *))
+                 (uintptr_t)pw_prx_lookup(start.descriptor, "pw_wine_set_audio_sink");
+@@ -1449,6 +1465,40 @@ int main(int argc, char **argv)
+                                (unsigned)right, pw_result_name(vibrate), pad.vibration_rc);
+             }
+         }
++        /* The second player's pad: keys only, through its own preset, read
++         * whether or not the first pad's read worked. A user who signs in
++         * later is found by a retry every few seconds; a pick that shows no
++         * controller for that long, or loses it, is closed and the next
++         * signed-in user tried. Closing the game and rumble stay the first
++         * pad's. */
++        if (player2 && post_input) {
++            const uint64_t retry = 3 * PW_WINE64_TICKS_PER_S;
++            if (pad2_status == PW_OK && pw_pad_ps5_read(&pad2) == PW_OK) {
++                if (pad2.core.connected) pad2_seen = tick;
++                size_t count2 = pw_wine_game_inputs(&game_input2, pad2.core.pressed_edges,
++                                                    pad2.core.released_edges, events,
++                                                    sizeof(events) / sizeof(events[0]) - 1);
++                for (size_t i = 0; i < count2; i++) {
++                    if (post_input(&events[i]) == 0) posted++;
++                    else refused++;
++                }
++            }
++            int32_t after = -1;
++            if (pad2_status == PW_OK && !pad2.core.connected && tick - pad2_seen >= retry) {
++                after = pad2.user_id;
++                (void)pw_pad_ps5_close(&pad2);
++                pad2_status = PW_ERR_NOT_FOUND;
++            }
++            if (pad2_status != PW_OK && pad2_status != PW_ERR_UNSUPPORTED &&
++                (after >= 0 || tick % retry == 0)) {
++                pad2_status = pw_pad_ps5_open_other(&pad2, &pad, after, pad_open_map,
++                                                    sizeof(pad_open_map) / sizeof(pad_open_map[0]));
++                pad2_seen = tick;
++                if (pad2_status == PW_OK && pad2.user_id != after)
++                    PS5LOG_LOG("PW_WINE64 pad2 status=%s user=%d", pw_result_name(pad2_status),
++                               (int)pad2.user_id);
++            }
++        }
+         if (__atomic_load_n(&display_request, __ATOMIC_ACQUIRE) &&
+             !__atomic_load_n(&display_closed, __ATOMIC_RELAXED)) {
+             int closed = video_status == PW_OK ? pw_videoout_ps5_close(&video) : PW_OK;
+diff --git a/src/pw_game_profile.c b/src/pw_game_profile.c
+index dfa4a81..d2698e1 100644
+--- a/src/pw_game_profile.c
++++ b/src/pw_game_profile.c
+@@ -2,7 +2,8 @@
+ #include "pw_game_profile.h"
+ #include <string.h>
+ 
+-enum { SET_MODE = 1u << 0, SET_MOUSE = 1u << 1, SET_SPEED = 1u << 2, SET_PRESET = 1u << 3 };
++enum { SET_MODE = 1u << 0, SET_MOUSE = 1u << 1, SET_SPEED = 1u << 2, SET_PRESET = 1u << 3,
++       SET_PLAYER2 = 1u << 4 };
+ 
+ /* DualSense buttons in PW_GAME_BUTTON order, with their scePadRead bits. */
+ static const struct { const char *name; uint32_t mask; } buttons[PW_GAME_BUTTON_COUNT] = {
+@@ -97,22 +98,35 @@ static int binding(const uint8_t *v, size_t n, PwGameBinding *out)
+     return PW_ERR_UNSUPPORTED;
+ }
+ 
++/* A preset's name: the file name under input/ without .input. */
++static int preset_name(char *out, size_t capacity, const uint8_t *v, size_t n)
++{
++    if (!n || n >= capacity) return PW_ERR_MALFORMED;
++    for (size_t i = 0; i < n; i++) {
++        char c = (char)v[i];
++        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_'))
++            return PW_ERR_MALFORMED;
++        out[i] = c;
++    }
++    out[n] = 0;
++    return PW_OK;
++}
++
+ static int input_field(PwGameInput *input, const uint8_t *key, size_t key_length,
+                        const uint8_t *v, size_t n, int allow_preset)
+ {
+     if (is(key, key_length, "preset")) {
+         if (!allow_preset || (input->set & SET_PRESET)) return PW_ERR_MALFORMED;
+-        if (!n || n >= sizeof(input->preset)) return PW_ERR_MALFORMED;
+-        for (size_t i = 0; i < n; i++) {
+-            char c = (char)v[i];
+-            if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_'))
+-                return PW_ERR_MALFORMED;
+-            input->preset[i] = c;
+-        }
+-        input->preset[n] = 0;
++        if (preset_name(input->preset, sizeof(input->preset), v, n) != PW_OK) return PW_ERR_MALFORMED;
+         input->set |= SET_PRESET;
+         return PW_OK;
+     }
++    if (is(key, key_length, "player2")) {
++        if (!allow_preset || (input->set & SET_PLAYER2)) return PW_ERR_MALFORMED;
++        if (preset_name(input->player2, sizeof(input->player2), v, n) != PW_OK) return PW_ERR_MALFORMED;
++        input->set |= SET_PLAYER2;
++        return PW_OK;
++    }
+     if (is(key, key_length, "mode")) {
+         if (input->set & SET_MODE) return PW_ERR_MALFORMED;
+         if (is(v, n, "keyboard")) input->mode = PW_GAME_INPUT_KEYBOARD;
+diff --git a/src/pw_game_profile.h b/src/pw_game_profile.h
+index e4120a6..fe3547b 100644
+--- a/src/pw_game_profile.h
++++ b/src/pw_game_profile.h
+@@ -24,6 +24,8 @@
+  *   mouse_speed = 1200     ; pointer pixels per second at full tilt
+  *   cross = space          ; <button> = <key> | mouse_left | mouse_right |
+  *   r2 = mouse_left        ;            mouse_middle | vk:0xNN | none
++ *   player2 = pinball-p2   ; a keyboard preset for a second DualSense, the pad
++ *                          ; of another signed-in user (local multiplayer)
+  *
+  *   [debug]
+  *   winedebug = +seh,+virtual   ; Wine's debug channels for this game (default:
+@@ -94,6 +96,7 @@ typedef struct PwGameInput {
+     uint32_t mouse_speed;
+     PwGameBinding bindings[PW_GAME_BUTTON_COUNT];   /* in PW_GAME_BUTTON order */
+     char preset[PW_APP_ID_CAPACITY];
++    char player2[PW_APP_ID_CAPACITY];   /* the second pad's preset, profile only */
+     uint32_t set;       /* which of mode/mouse/mouse_speed a file set (overlay) */
+ } PwGameInput;
+ 
+diff --git a/tests/test_pw_game_profile.c b/tests/test_pw_game_profile.c
+index 4546928..c230fff 100644
+--- a/tests/test_pw_game_profile.c
++++ b/tests/test_pw_game_profile.c
+@@ -285,6 +285,9 @@ static void test_refusals(void)
+         APP "[input]\npreset = a/b\n",
+         APP "[input]\npreset =\n",
+         APP "[input]\npreset = a\npreset = b\n",
++        APP "[input]\nplayer2 = P2\n",
++        APP "[input]\nplayer2 =\n",
++        APP "[input]\nplayer2 = a\nplayer2 = b\n",
+         APP "[input]\npreset = 0123456789012345678901234567890123456789012345678901234567890123456789\n",
+         APP "[input]\ncross space\n",
+         APP "[input]\n = space\n",
+@@ -329,9 +332,14 @@ static void test_presets(void)
+     assert(parse(APP "[input]\nmode = xinput\nmouse = touchpad\ntouchpad = mouse_left\n", &p) == PW_OK);
+     assert(p.input.mouse == PW_GAME_STICK_TOUCHPAD && p.input.mode == PW_GAME_INPUT_XINPUT);
+     assert(parse(APP "[input]\nmouse = trackpad\n", &p) == PW_ERR_UNSUPPORTED);
++    /* A second pad's preset is named by the profile alone. */
++    assert(parse(APP "[input]\npreset = bomb\nplayer2 = bomb-p2\n", &p) == PW_OK);
++    assert(!strcmp(p.input.preset, "bomb") && !strcmp(p.input.player2, "bomb-p2"));
++    assert(parse(APP "[input]\npreset = bomb\n", &p) == PW_OK && !p.input.player2[0]);
+ 
+     /* A preset holds only [input] and cannot chain another preset. */
+     assert(preset("[input]\npreset = other\n", &input) == PW_ERR_MALFORMED);
++    assert(preset("[input]\nplayer2 = other\n", &input) == PW_ERR_MALFORMED);
+     assert(preset("[display]\ndesktop = 800x600\n", &input) == PW_ERR_MALFORMED);
+     assert(preset(APP, &input) == PW_ERR_MALFORMED);
+     assert(preset("; nothing\n", &input) == PW_ERR_MALFORMED);
+diff --git a/tests/test_pw_install.py b/tests/test_pw_install.py
+index 802ed9e..a5d7262 100644
+--- a/tests/test_pw_install.py
++++ b/tests/test_pw_install.py
+@@ -166,7 +166,7 @@ game_slug: test-game
+ runner: wine
+ prospero:
+   display: {desktop: 1920x1080, scaling: fit, show_fps: true, refresh: 120, opengl_thread: true}
+-  input: {preset: mouse}
++  input: {preset: mouse, player2: mouse-p2}
+ script:
+   game:
+     exe: drive_c/Games/Test/game.exe
+@@ -294,7 +294,7 @@ def main() -> int:
+                      "working_directory = C:\\Games\\Test", "arguments = -window -opengl",
+                      "dll_overrides = d3d8,d3d9,d3d10core,d3d11,dxgi,ddraw=n", "prefix = test-game",
+                      "runtime = wine-wow64", "architecture = pe32", "graphics = dxvk",
+-                     "[display]", "desktop = 1920x1080", "scaling = fit", "show_fps = true", "refresh = 120", "opengl_thread = true", "[input]", "preset = mouse"):
++                     "[display]", "desktop = 1920x1080", "scaling = fit", "show_fps = true", "refresh = 120", "opengl_thread = true", "[input]", "preset = mouse", "player2 = mouse-p2"):
+             assert line in profile.splitlines(), (line, profile)
+ 
+         # A PS5 backend choice overrides Lutris's DXVK setting for this game.
+diff --git a/tests/test_pw_pad_ps5.c b/tests/test_pw_pad_ps5.c
+index 4ab3ada..9b464e2 100644
+--- a/tests/test_pw_pad_ps5.c
++++ b/tests/test_pw_pad_ps5.c
+@@ -9,17 +9,21 @@ static int user_initialize(const void *p){assert(!p);init_calls++;return user_in
+ static int foreground(int32_t *u){foreground_calls++;*u=42;return 0;}
+ static int terminate(void){terminate_calls++;return 0;}
+ static int pad_init(void){pad_init_calls++;return 0;}
++/* User 42 is in the foreground (handle 7); user 43 signs in as player 2 (handle 8). */
+ static int pad_open(int32_t u,int32_t t,int32_t i,const void *p)
+-{assert(u==42&&!t&&!i&&!p);open_calls++;return 7;}
++{assert((u==42||u==43||u==44)&&!t&&!i&&!p);open_calls++;return u==42?7:8;}
+ static int pad_read(int32_t h,PwPadPs5Data *s,int32_t n)
+-{assert(h==7&&n==64);read_calls++;if(read_rc<0)return read_rc;
++{assert((h==7||h==8)&&n==64);read_calls++;if(read_rc<0)return read_rc;
+  memcpy(s,fixture,(size_t)fixture_count*sizeof(*s));return fixture_count;}
+-static int pad_close(int32_t h){assert(h==7);close_calls++;return 0;}
++static int pad_close(int32_t h){assert(h==7||h==8);close_calls++;return 0;}
+ static int vibration_calls,vibration_rc;static uint8_t motors_seen[2];
+ static int pad_set_vibration(int32_t h,const uint8_t m[2])
+ {assert(h==7);vibration_calls++;memcpy(motors_seen,m,2);return vibration_rc;}
++static int32_t signed_in[PW_PAD_PS5_USERS]={42,-1,-1,-1};static int login_rc;
++static int login_users(int32_t ids[PW_PAD_PS5_USERS])
++{memcpy(ids,signed_in,sizeof(signed_in));return login_rc;}
+ static const PwPadPs5Ops ops={user_initialize,foreground,terminate,pad_init,pad_open,pad_read,pad_close,
+-                              pad_set_vibration};
++                              pad_set_vibration,login_users};
+ enum { CREATE=0x1,L1=0x400 };
+ static const PwPadKeyMap map[]={{L1,'Z',0,0,"left-flipper"}};
+ 
+@@ -82,5 +86,36 @@ int main(void)
+     assert(pw_pad_ps5_close(&pad)==PW_OK && terminate_calls==1);
+     assert(pw_pad_ps5_close(NULL)==PW_ERR_PRECONDITION);
+     assert(pw_pad_ps5_read(&pad)==PW_ERR_PRECONDITION);
++
++    /* A second signed-in user's pad for player 2. Nobody else signed in:
++     * not found; then user 43 is; its pad reads on its own handle, and
++     * closing it leaves the user service to the first pad. */
++    PwPadPs5 first,second;
++    user_init_rc=0;int terminated=terminate_calls,opened=open_calls;
++    assert(pw_pad_ps5_open(&first,&ops,map,1)==PW_OK && first.owns_user_service);
++    assert(pw_pad_ps5_open_other(&second,&first,-1,map,1)==PW_ERR_NOT_FOUND && !second.opened);
++    signed_in[2]=43;
++    assert(pw_pad_ps5_open_other(&second,&first,-1,map,1)==PW_OK);
++    assert(second.opened && second.user_id==43 && second.pad_handle==8 && !second.owns_user_service);
++    assert(open_calls==opened+2);
++    fixture[0]=(PwPadPs5Data){.buttons=L1,.connected=1,.timestamp=4000,.connected_count=1};
++    fixture_count=1;assert(pw_pad_ps5_read(&second)==PW_OK && second.core.pressed_edges==L1);
++    assert(pw_pad_ps5_close(&second)==PW_OK && terminate_calls==terminated);
++    /* Three users: the next pick after 43 is 44, then round to 43 again;
++     * an id no longer signed in starts from the top. */
++    signed_in[3]=44;
++    assert(pw_pad_ps5_open_other(&second,&first,43,map,1)==PW_OK && second.user_id==44);
++    assert(pw_pad_ps5_close(&second)==PW_OK);
++    assert(pw_pad_ps5_open_other(&second,&first,44,map,1)==PW_OK && second.user_id==43);
++    assert(pw_pad_ps5_close(&second)==PW_OK);
++    assert(pw_pad_ps5_open_other(&second,&first,77,map,1)==PW_OK && second.user_id==43);
++    assert(pw_pad_ps5_close(&second)==PW_OK && terminate_calls==terminated);
++    signed_in[3]=-1;
++    login_rc=-1;assert(pw_pad_ps5_open_other(&second,&first,-1,map,1)==PW_ERR_STATE);login_rc=0;
++    first.ops.login_users=NULL;
++    assert(pw_pad_ps5_open_other(&second,&first,-1,map,1)==PW_ERR_UNSUPPORTED);
++    first.ops.login_users=login_users;
++    assert(pw_pad_ps5_close(&first)==PW_OK && terminate_calls==terminated+1);
++    assert(pw_pad_ps5_open_other(&second,&first,-1,map,1)==PW_ERR_PRECONDITION);
+     return 0;
+ }
+diff --git a/tests/test_pw_wine_library.c b/tests/test_pw_wine_library.c
+index 0f5f6b0..a871bbc 100644
+--- a/tests/test_pw_wine_library.c
++++ b/tests/test_pw_wine_library.c
+@@ -40,13 +40,15 @@ static void test_load(void)
+     snprintf(directory, sizeof(directory), "%s/input", root);
+     assert(!mkdir(directory, 0755));
+     write_file("profiles/pinball.profile", APP("pinball", "Pinball")
+-               "[display]\ndesktop = 800x600\nscaling = fit\n[input]\npreset = pinball\ncross = enter\n");
++               "[display]\ndesktop = 800x600\nscaling = fit\n[input]\npreset = pinball\ncross = enter\n"
++               "player2 = pinball-p2\n");
+     write_file("profiles/solitaire.profile", APP("solitaire", "Solitaire")
+                "[input]\nmouse = right_stick\nr2 = mouse_left\npreset = missing\n");
+     write_file("profiles/broken.profile", "[application]\nid = broken\n");
+     write_file("profiles/Upper.profile", APP("upper", "Upper"));
+     write_file("profiles/notes.txt", "not a profile");
+     write_file("input/pinball.input", "[input]\nl1 = z\nr1 = slash\ncross = space\n");
++    write_file("input/pinball-p2.input", "[input]\nmode = xinput\nmouse = left_stick\ncross = s\nr2 = mouse_left\n");
+ 
+     assert(pw_wine_library_load(&library, root) == PW_OK);
+     assert(library.listed_by == PW_WINE_LIBRARY_SCANNED && library.count == 3 && !library.scan_error);
+@@ -71,6 +73,13 @@ static void test_load(void)
+     assert(pw_wine_library_input(solitaire, root, &input) == PW_ERR_UNSUPPORTED);
+     assert(input.mouse == PW_GAME_STICK_RIGHT);
+     assert(pw_wine_library_input(NULL, root, &input) == PW_ERR_PRECONDITION);
++    /* The second pad's preset, keys only even when it asks for XInput. */
++    assert(pw_wine_library_player2_input(pinball, root, &input) == PW_OK);
++    assert(input.bindings[0].code == 'S' && input.mode == PW_GAME_INPUT_KEYBOARD);
++    assert(input.bindings[4].kind == PW_GAME_BIND_UNSET);                       /* not player 1's */
++    assert(input.mouse == PW_GAME_STICK_NONE && input.bindings[7].kind == PW_GAME_BIND_NONE);   /* no pointer */
++    assert(pw_wine_library_player2_input(solitaire, root, &input) == PW_ERR_NOT_FOUND);
++    assert(pw_wine_library_player2_input(NULL, root, &input) == PW_ERR_PRECONDITION);
+     assert(pw_wine_library_load(NULL, root) == PW_ERR_PRECONDITION);
+ 
+     /* A file larger than any valid profile is refused as too large. */
+diff --git a/tools/pw_install.py b/tools/pw_install.py
+index 0e3266d..13c638f 100755
+--- a/tools/pw_install.py
++++ b/tools/pw_install.py
+@@ -93,7 +93,7 @@ DOWNLOADS = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "pr
+ SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
+ REG_TYPES = {"REG_SZ", "REG_DWORD", "REG_BINARY"}
+ PROSPERO_DISPLAY = ("desktop", "scaling", "view", "show_fps", "refresh", "opengl_thread")
+-PROSPERO_INPUT = ("preset", "mode", "mouse", "mouse_speed")
++PROSPERO_INPUT = ("preset", "mode", "mouse", "mouse_speed", "player2")
+ 
+ 
+ class InstallError(Exception):
+-- 
+2.98.0
+

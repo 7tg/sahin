@@ -1,0 +1,273 @@
+From 7d40bb781d43a3a88d84e92aad14451e929eff08 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Barbaros=20G=C3=B6ren?=
+ <20913374+7tg@users.noreply.github.com>
+Date: Wed, 28 Oct 2026 17:52:08 +0300
+Subject: [PATCH] #714 Address review: players only once a game asks for them,
+ empty slots skipped
+
+The title no longer opens the other users' pads at start: it looks up
+the sink's pw_wine_pads_wanted with the indexed calls, asks it once a
+second, and only once a game has asked xinput for controller 1, 2 or 3
+logs it, scans at once and then every two seconds; without the call
+there are no players. Each frame only an open slot is read, fed and
+asked for rumble; a fed slot that closes is sent as disconnected once.
+PwPadPlayers remembers the users whose pad failed to open and tries
+them again only after they sign out and in (tests/test_pw_pad_players
+covers it). The title closes the players when it leaves a game that did not
+close, and docs/CONTROLS.md says when the controllers are opened.
+
+(cherry picked from commit 183ba590d1c4ab69a20e3820977a5f4316a6db6c)
+---
+ docs/CONTROLS.md            |  9 ++++---
+ native/pw_pad_ps5.c         | 11 ++++++++-
+ native/pw_pad_ps5.h         |  8 ++++---
+ native/wine64_main.c        | 48 ++++++++++++++++++++++++++-----------
+ tests/test_pw_pad_players.c | 22 ++++++++++++-----
+ 5 files changed, 71 insertions(+), 27 deletions(-)
+
+diff --git a/docs/CONTROLS.md b/docs/CONTROLS.md
+index a144ddc..d00e57a 100644
+--- a/docs/CONTROLS.md
++++ b/docs/CONTROLS.md
+@@ -108,9 +108,12 @@ been tested.
+ In xinput mode, the DualSenses of the other PS5 users who are signed in
+ (a second account or a guest) are the game's XInput controllers 1, 2 and
+ 3, beside the first player's controller 0. A game's split screen or local
+-multiplayer finds them as it would on a PC. Each player's controller
+-rumbles on its own. A user who signs in while the game runs is found
+-within two seconds and keeps the same controller until they sign out.
++multiplayer finds them as it would on a PC. They are opened once the game
++asks for a second controller, which most games do at start or when a
++player presses a button on the menu. Each player's controller rumbles on
++its own. A user who signs in while the game runs is found within two
++seconds and keeps the same controller until they sign out. A controller
++that fails to open is tried again only after that user signs out and in.
+ Buttons, the pointer and closing the game stay the first player's, and
+ while the in-game menu is open the other controllers read idle. A profile
+ with a `player2` preset (below) gives the second player keys instead, and
+diff --git a/native/pw_pad_ps5.c b/native/pw_pad_ps5.c
+index bd09b0d..a7427c5 100644
+--- a/native/pw_pad_ps5.c
++++ b/native/pw_pad_ps5.c
+@@ -176,6 +176,7 @@ void pw_pad_players_init(PwPadPlayers *players)
+     if(!players)return;
+     memset(players,0,sizeof(*players));
+     for(int i=0;i<PW_PAD_PLAYERS;i++){players->slot[i].user_id=-1;players->slot[i].pad_handle=-1;}
++    for(int i=0;i<PW_PAD_PS5_USERS;i++)players->failed[i]=-1;
+ }
+ 
+ static int signed_in(const int32_t ids[PW_PAD_PS5_USERS],int32_t user)
+@@ -213,12 +214,20 @@ int pw_pad_players_scan(PwPadPlayers *players,const PwPadPs5 *title_pad)
+                 (void)pw_pad_ps5_close(pad);pad->user_id=-1;
+             }
+         }
++        /* One who signed out may be tried again when they sign back in. */
++        for(int f=0;f<PW_PAD_PS5_USERS;f++)
++            if(players->failed[f]>=0 && !signed_in(ids,players->failed[f]))players->failed[f]=-1;
+         for(int u=0;u<PW_PAD_PS5_USERS;u++) {
+             int32_t user=ids[u];int known=user<0 || user==title_pad->user_id;
+             for(int i=0;!known && i<PW_PAD_PLAYERS;i++)
+                 known=players->slot[i].opened && players->slot[i].user_id==user;
++            for(int f=0;!known && f<PW_PAD_PS5_USERS;f++)known=players->failed[f]==user;
+             for(int i=0;!known && i<PW_PAD_PLAYERS;i++)
+-                if(!players->slot[i].opened){(void)open_player(&players->slot[i],title_pad,user);known=1;}
++                if(!players->slot[i].opened) {
++                    int failed=!open_player(&players->slot[i],title_pad,user);known=1;
++                    for(int f=0;failed && f<PW_PAD_PS5_USERS;f++)
++                        if(players->failed[f]<0){players->failed[f]=user;failed=0;}
++                }
+         }
+     }
+     for(int i=0;i<PW_PAD_PLAYERS;i++)open+=players->slot[i].opened!=0;
+diff --git a/native/pw_pad_ps5.h b/native/pw_pad_ps5.h
+index 1ef6d06..405adc9 100644
+--- a/native/pw_pad_ps5.h
++++ b/native/pw_pad_ps5.h
+@@ -80,13 +80,15 @@ int pw_pad_ps5_vibrate(PwPadPs5 *,uint8_t large,uint8_t small);
+  * through XInput: slot i is controller i+1, the title's own pad being
+  * controller 0. A user keeps their slot while signed in; one who signs in
+  * takes the first free slot. Each pad is opened in the compatible
+- * vibration mode, and read and vibrated as the title's is. */
+-typedef struct PwPadPlayers { PwPadPs5 slot[PW_PAD_PLAYERS]; } PwPadPlayers;
++ * vibration mode, and read and vibrated as the title's is. failed holds
++ * the users whose pad did not open, -1 for none. */
++typedef struct PwPadPlayers { PwPadPs5 slot[PW_PAD_PLAYERS];int32_t failed[PW_PAD_PS5_USERS]; } PwPadPlayers;
+ void pw_pad_players_init(PwPadPlayers *);
+ /* Opens the pads of users who signed in and closes those of users who
+  * signed out, with the open title pad's ops; the user service and
+  * scePadInit stay the title pad's. Returns the number of open slots. A
+- * failed sign-in list, or no login_users op, changes nothing. */
++ * user whose pad failed to open is not tried again while they stay signed
++ * in. A failed sign-in list, or no login_users op, changes nothing. */
+ int pw_pad_players_scan(PwPadPlayers *,const PwPadPs5 *title_pad);
+ void pw_pad_players_close(PwPadPlayers *);
+ 
+diff --git a/native/wine64_main.c b/native/wine64_main.c
+index a2c879a..4f5d7c7 100644
+--- a/native/wine64_main.c
++++ b/native/wine64_main.c
+@@ -1031,10 +1031,15 @@ int main(int argc, char **argv)
+     void (*set_pad)(const PwWinePad *) = NULL;
+     int (*rumble)(uint32_t *, uint32_t *) = NULL;
+     /* xinput mode without a player2 preset: the other signed-in users'
+-     * DualSenses are XInput controllers 1..3 (patch 0471). */
++     * DualSenses are XInput controllers 1..3 (patch 0471), once the game
++     * has asked xinput for one of them. players_fed[i] is set while slot
++     * i feeds controller i+1. */
+     static PwPadPlayers players;
++    static uint8_t players_fed[PW_PAD_PLAYERS];
+     void (*set_pad_at)(uint32_t, const PwWinePad *) = NULL;
+     int (*rumble_at)(uint32_t, uint32_t *, uint32_t *) = NULL;
++    uint32_t (*pads_wanted)(void) = NULL;
++    uint64_t players_from = 0;   /* the tick a game first asked for controllers 1..3 */
+     int players_open = 0;
+     uint64_t vibrations = 0;
+     uint64_t shown_sequence = 0, shown = 0, posted = 0, refused = 0;
+@@ -1302,6 +1307,10 @@ int main(int argc, char **argv)
+                     (uintptr_t)pw_prx_lookup(start.descriptor, "pw_wine_set_pad_at");
+                 rumble_at = (int (*)(uint32_t, uint32_t *, uint32_t *))
+                     (uintptr_t)pw_prx_lookup(start.descriptor, "pw_wine_rumble_at");
++                pads_wanted = (uint32_t (*)(void))
++                    (uintptr_t)pw_prx_lookup(start.descriptor, "pw_wine_pads_wanted");
++                /* Without the controllers the game asked for, no players. */
++                if (!pads_wanted) set_pad_at = NULL;
+             }
+         }
+         video_status = pw_videoout_ps5_open(&video);
+@@ -1310,10 +1319,6 @@ int main(int argc, char **argv)
+             pad_status = pw_pad_ps5_open(&pad, &pad_ops, pad_open_map,
+                                          sizeof(pad_open_map) / sizeof(pad_open_map[0]));
+         pw_pad_players_init(&players);
+-        if (set_pad_at && pad_status == PW_OK) {
+-            players_open = pw_pad_players_scan(&players, &pad);
+-            PS5LOG_LOG("PW_WINE64 players=%d", players_open);
+-        }
+         if (player2 && pad_status == PW_OK)
+             pad2_status = pw_pad_ps5_open_other(&pad2, &pad, -1, pad_open_map,
+                                                 sizeof(pad_open_map) / sizeof(pad_open_map[0]));
+@@ -1503,13 +1508,22 @@ int main(int argc, char **argv)
+         }
+         int menu_open = 0;   /* this base has no in-game menu */
+         /* XInput controllers 1..3: the other signed-in users' DualSenses,
+-         * each with its own rumble. A user who signs in during the game is
+-         * found within two seconds. While the menu is open they read idle,
+-         * as controller 0 does. */
+-        if (set_pad_at && pad_status == PW_OK) {
+-            if (tick % (2 * PW_WINE64_TICKS_PER_S) == 0) {
++         * each with its own rumble, once the game has asked xinput for one
++         * of them; the sink is asked once a second until then. A user who
++         * signs in during the game is found within two seconds. Only an
++         * open slot is fed; one that closes reads as disconnected once.
++         * While the menu is open they read idle, as controller 0 does. */
++        if (set_pad_at && pad_status == PW_OK && !players_from && tick % PW_WINE64_TICKS_PER_S == 0) {
++            uint32_t wanted = pads_wanted();
++            if (wanted & 0xeu) {
++                PS5LOG_LOG("PW_WINE64 players wanted=%#x", (unsigned)wanted);
++                players_from = tick;
++            }
++        }
++        if (players_from) {
++            if (tick == players_from || tick % (2 * PW_WINE64_TICKS_PER_S) == 0) {
+                 int open = pw_pad_players_scan(&players, &pad);
+-                if (open != players_open) PS5LOG_LOG("PW_WINE64 players=%d", open);
++                if (open != players_open || tick == players_from) PS5LOG_LOG("PW_WINE64 players=%d", open);
+                 players_open = open;
+             }
+             for (uint32_t i = 0; i < PW_PAD_PLAYERS; i++) {
+@@ -1517,8 +1531,12 @@ int main(int argc, char **argv)
+                 PwPadPs5 idle;
+                 PwWinePad state;
+                 uint32_t left, right;
+-                const PwPadPs5 *read = player->opened && pw_pad_ps5_read(player) == PW_OK ?
+-                                       player : NULL;
++                if (!player->opened) {
++                    if (players_fed[i]) set_pad_at(i + 1, NULL);
++                    players_fed[i] = 0;
++                    continue;
++                }
++                const PwPadPs5 *read = pw_pad_ps5_read(player) == PW_OK ? player : NULL;
+                 if (read && menu_open) {
+                     idle = *player;
+                     idle.core.previous_buttons = idle.core.pressed_edges = idle.core.released_edges = 0;
+@@ -1528,7 +1546,8 @@ int main(int argc, char **argv)
+                     read = &idle;
+                 }
+                 set_pad_at(i + 1, pw_wine_game_pad(read, &state) ? &state : NULL);
+-                if (rumble_at && rumble_at(i + 1, &left, &right) == 1 && player->opened)
++                players_fed[i] = 1;
++                if (rumble_at && rumble_at(i + 1, &left, &right) == 1)
+                     (void)pw_pad_ps5_vibrate(player, (uint8_t)(left >> 8), (uint8_t)(right >> 8));
+             }
+         }
+@@ -1661,6 +1680,7 @@ int main(int argc, char **argv)
+         }
+         if (close_requested && now - close_requested >= (uint64_t)PW_WINE64_CLOSE_WAIT_S * 1000000000u) {
+             PS5LOG_LOG("PW_WINE64 close timeout: leaving the game");
++            pw_pad_players_close(&players);
+             restart_title(NULL, launch.cycle + 1u, "close-timeout");
+             break;
+         }
+diff --git a/tests/test_pw_pad_players.c b/tests/test_pw_pad_players.c
+index 0b148a4..23b9c2b 100644
+--- a/tests/test_pw_pad_players.c
++++ b/tests/test_pw_pad_players.c
+@@ -5,16 +5,16 @@
+ #include <string.h>
+ 
+ /* The console: the foreground user 42's pad is handle 7, another user's is
+- * 100+user. */
++ * 100+user, and user 7's never opens. */
+ static int user_initialize(const void *p){assert(!p);return 0;}
+ static int foreground(int32_t *u){*u=42;return 0;}
+ static int terminate(void){return 0;}
+ static int pad_init(void){return 0;}
+ static int32_t logged_in[PW_PAD_PS5_USERS]={42,-1,-1,-1};static int login_rc;
+ static int login_users(int32_t ids[PW_PAD_PS5_USERS]){memcpy(ids,logged_in,sizeof(logged_in));return login_rc;}
+-static int opens;
++static int opens,opens7;
+ static int pad_open(int32_t u,int32_t t,int32_t i,const void *p)
+-{assert(!t&&!i&&!p);opens++;return u==42?7:100+u;}
++{assert(!t&&!i&&!p);opens++;if(u==7){opens7++;return -1;}return u==42?7:100+u;}
+ static PwPadPs5Data other[1];static int other_count;
+ static int pad_read(int32_t h,PwPadPs5Data *s,int32_t n)
+ {assert(n==64&&h!=7);memcpy(s,other,(size_t)other_count*sizeof(*s));return other_count;}
+@@ -37,7 +37,7 @@ static void sign_in(int32_t a,int32_t b,int32_t c,int32_t d)
+  * title's own user is never one. */
+ int main(void)
+ {
+-    PwPadPs5 title;PwPadPlayers players;
++    PwPadPs5 title;PwPadPlayers players,none;
+     assert(pw_pad_ps5_open(&title,&ops,map,1)==PW_OK);
+     pw_pad_players_init(&players);
+     assert(players.slot[0].user_id==-1 && players.slot[0].pad_handle==-1);
+@@ -65,8 +65,18 @@ int main(void)
+     other_count=0;
+     /* A failed sign-in list changes nothing; without the op, no players. */
+     login_rc=-1;assert(pw_pad_players_scan(&players,&title)==2);login_rc=0;
++    /* A pad that fails to open is tried once while its user stays signed
++     * in, and once more after they sign out and back in. */
++    sign_in(42,9,3,7);
++    assert(pw_pad_players_scan(&players,&title)==2 && opens7==1 && !players.slot[2].opened);
++    assert(pw_pad_players_scan(&players,&title)==2 && opens7==1);
++    sign_in(42,9,3,-1);
++    assert(pw_pad_players_scan(&players,&title)==2 && opens7==1);
++    sign_in(42,9,3,7);
++    assert(pw_pad_players_scan(&players,&title)==2 && opens7==2);
++    assert(pw_pad_players_scan(&players,&title)==2 && opens7==2);
+     PwPadPs5 bare=title;bare.ops.login_users=NULL;
+-    PwPadPlayers none;pw_pad_players_init(&none);
++    none.failed[0]=7;pw_pad_players_init(&none);assert(none.failed[0]==-1 && none.failed[3]==-1);
+     assert(pw_pad_players_scan(&none,&bare)==0 && !none.slot[0].opened);
+     /* A closed title pad opens no players. */
+     PwPadPs5 shut=title;shut.opened=0;
+@@ -74,6 +84,6 @@ int main(void)
+     pw_pad_players_close(&players);
+     assert(!players.slot[0].opened && !players.slot[1].opened && closed_count==3);
+     assert(pw_pad_ps5_close(&title)==PW_OK);
+-    puts("pad players passed: sign-in order, kept slots, sign-out and reuse, compatible vibration mode, reads, failed lists");
++    puts("pad players passed: sign-in order, kept slots, sign-out and reuse, compatible vibration mode, reads, failed lists, failed opens");
+     return 0;
+ }
+-- 
+2.98.0
+

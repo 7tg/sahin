@@ -1,4 +1,4 @@
-From 1ce236b07adc966b62611583c0afaba1aad6fee6 Mon Sep 17 00:00:00 2001
+From 7b1c4e50344261061b69b30fa1ae07c85f240a12 Mon Sep 17 00:00:00 2001
 From: =?UTF-8?q?Barbaros=20G=C3=B6ren?=
  <20913374+7tg@users.noreply.github.com>
 Date: Thu, 22 Oct 2026 18:13:21 +0300
@@ -62,7 +62,7 @@ index b72de8f..92dcbfb 100644
  	test_pw_guest_fp test_pw_vm test_pw_x86_block test_pw_x86_flat test_pw_x86_cache test_pw_x86_code_pages test_pw_wow_smc_pages test_pw_wow_thread_budget test_pw_wow_tsc_clock test_pw_wow_call_top \
  	test_pw_x86_engine test_pw_x86_chaining test_pw_x86_residency test_pw_x86_global_residency test_pw_x86_reencode test_pw_x86_smc test_pw_x86_fault_markers test_pw_x86_lazyflags \
 diff --git a/PUBLICATION_ALLOWLIST.txt b/PUBLICATION_ALLOWLIST.txt
-index 18e3364..deeb865 100644
+index fc64a2c..dd84041 100644
 --- a/PUBLICATION_ALLOWLIST.txt
 +++ b/PUBLICATION_ALLOWLIST.txt
 @@ -211,6 +211,7 @@ wine/patches/0456-win32u-vulkan-keep-swapchain-chain-when-scaling.patch
@@ -70,10 +70,10 @@ index 18e3364..deeb865 100644
  wine/patches/0460-win32u-ps5-driver-vulkan-display-plane.patch
  wine/patches/0470-xinput-ps5-title-controller.patch
 +wine/patches/0480-iphlpapi-ps5-title-network-adapter.patch
- wine/patches/0471-xinput-ps5-four-controllers.patch
  wine/patches/0560-ntdll-stderr-output-sink.patch
  wine/patches/0570-ntdll-ps5-reserve-virtual-range.patch
-@@ -314,6 +315,11 @@ src/pw_ime_chord.h
+ wine/patches/0580-ntdll-ps5-config-dir-parent-ownership.patch
+@@ -313,6 +314,11 @@ src/pw_ime_chord.h
  tests/test_pw_ime_chord.c
  native/pw_ime_ps5.c
  native/pw_ime_ps5.h
@@ -190,7 +190,7 @@ index 0000000..05531f1
 +int pw_net_ps5_adapter(char *out, size_t size, void (*log)(const char *line));
 +#endif
 diff --git a/native/wine64_main.c b/native/wine64_main.c
-index f4bc3ab..14c6371 100644
+index 69db42c..2765f13 100644
 --- a/native/wine64_main.c
 +++ b/native/wine64_main.c
 @@ -36,6 +36,7 @@
@@ -234,7 +234,7 @@ index f4bc3ab..14c6371 100644
                                           PW_GAME_CLOCK_ENV_MAX + PW_GAME_DEBUG_ENV_MAX };
      static PwWineStartEnv extra[WINE64_FIXED_ENV_COUNT + WINE64_PROFILE_ENV_CAPACITY] = {
          { "WINEDEBUG", PW_WINE64_DEBUG },
-@@ -1086,6 +1094,11 @@ int main(int argc, char **argv)
+@@ -1092,6 +1100,11 @@ int main(int argc, char **argv)
                       (unsigned)game->display.height);
              extra[config.extra_env_count++] = (PwWineStartEnv){ "WINE_PS5_DESKTOP", desktop };
          }
@@ -393,7 +393,7 @@ index f84a104..adfe539 100755
  )
  objects=()
 diff --git a/tools/build_wine_ps5.sh b/tools/build_wine_ps5.sh
-index 1f553be..2b2b320 100755
+index d4efd88..36c1b27 100755
 --- a/tools/build_wine_ps5.sh
 +++ b/tools/build_wine_ps5.sh
 @@ -92,7 +92,8 @@ TARGETS="dlls/ntdll/ntdll.so dlls/win32u/win32u.so server/wineserver dlls/winevu
@@ -532,5 +532,5 @@ index 0000000..735c9a9
 +-- 
 +2.47.0
 -- 
-2.56.0
+2.98.0
 

@@ -1,0 +1,402 @@
+From a59a2a304bf6b053d432e53f933f8fb26e89f811 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Barbaros=20G=C3=B6ren?=
+ <20913374+7tg@users.noreply.github.com>
+Date: Wed, 21 Oct 2026 10:15:26 +0300
+Subject: [PATCH] xinput: four controllers in the Wine sink (patch 0471)
+
+The sink held one XInput gamepad and one rumble, so Wine's xinput could
+only ever report controller 0. It now holds XUSER_MAX_COUNT of each:
+pw_wine_set_pad_at, pw_wine_pad_at, pw_wine_set_rumble_at and
+pw_wine_rumble_at take the controller's index, and the existing calls
+are controller 0's, so the title and patch 0470 behave as before. An
+index past the last is ignored and reads as disconnected. ntdll.prx
+exports the new calls.
+
+Patch 0471 has xinput's Unix library look the four calls up beside
+0470's and report controllers 1..3 from them, with each one's rumble
+going back to its own slot. Nothing fills those slots yet: until the
+title does, they read as disconnected, as today.
+
+(cherry picked from commit 07cbfc35753c7c99b9d3883eed6739ae39af4115)
+---
+ PUBLICATION_ALLOWLIST.txt                     |   1 +
+ docs/WINE_PS5_BUILD.md                        |   7 +
+ tests/test_pw_wine_sink.c                     |  17 ++
+ tools/build_wine_ps5.sh                       |   1 +
+ .../0471-xinput-ps5-four-controllers.patch    | 164 ++++++++++++++++++
+ wine/ps5/pw_wine_sink.c                       |  45 +++--
+ wine/ps5/pw_wine_sink.h                       |  10 ++
+ 7 files changed, 227 insertions(+), 18 deletions(-)
+ create mode 100644 wine/patches/0471-xinput-ps5-four-controllers.patch
+
+diff --git a/PUBLICATION_ALLOWLIST.txt b/PUBLICATION_ALLOWLIST.txt
+index dd84041..deeb865 100644
+--- a/PUBLICATION_ALLOWLIST.txt
++++ b/PUBLICATION_ALLOWLIST.txt
+@@ -212,6 +212,7 @@ wine/patches/0457-win32u-vulkan-placed-map-properties-khr.patch
+ wine/patches/0460-win32u-ps5-driver-vulkan-display-plane.patch
+ wine/patches/0470-xinput-ps5-title-controller.patch
+ wine/patches/0480-iphlpapi-ps5-title-network-adapter.patch
++wine/patches/0471-xinput-ps5-four-controllers.patch
+ wine/patches/0560-ntdll-stderr-output-sink.patch
+ wine/patches/0570-ntdll-ps5-reserve-virtual-range.patch
+ wine/patches/0580-ntdll-ps5-config-dir-parent-ownership.patch
+diff --git a/docs/WINE_PS5_BUILD.md b/docs/WINE_PS5_BUILD.md
+index 718a896..207e5a8 100644
+--- a/docs/WINE_PS5_BUILD.md
++++ b/docs/WINE_PS5_BUILD.md
+@@ -84,6 +84,7 @@ before evaluating a candidate built from that cache.
+ | 0457 | `win32u`: the WoW64 placed-map check reads its properties through `vkGetPhysicalDeviceProperties2KHR`; the core entry point is NULL on win32u's Vulkan 1.0 instances, so a host with `VK_EXT_map_memory_placed` (RADV) crashed every 32-bit process |
+ | 0460 | `win32u`: the PS5 user driver's Vulkan driver: a win32 surface becomes a host display-plane surface in the display's native mode, after the title releases its video output (before the first display query); installing the driver from Vulkan's initialisation does not refresh the display cache, which would wait on that initialisation |
+ | 0470 | `xinput`: controller 0 is the PS5 title's, read through a Unix library (`xinput1_3.so`) from the title's sink; elsewhere xinput uses HID as before; see [XInput controller](#xinput-controller) |
++| 0471 | `xinput`: controllers 1..3 are read from the title's sink as well, through `pw_wine_pad_at` and `pw_wine_set_rumble_at`; a slot the title never fills reads as disconnected; see [XInput controller](#xinput-controller) |
+ | 0500 | `ntdll`: signal context at `ucontext`+64 (measured); GS = TEB through `sysarch`; FS stays the libc TLS base, so the syscall dispatcher never switches it; no LDT for WoW64 threads |
+ | 0501 | `ntdll`: a signal's FP state is read at `ucontext`+320, where the PS5 kernel keeps its FXSAVE image (32 bytes past the SDK's `mc_fpstate`), with the XSAVE header and YMM upper halves after it (measured); a handled exception's `CONTEXT` used to carry MXCSR 0 and shifted XMM registers |
+ | 0510 | `ntdll`: 16 KiB host pages under 4 KiB Windows pages, reusing the large-host-page path of `virtual.c` |
+@@ -559,6 +560,12 @@ the title's DualSense instead:
+     (`045e:028e`), which games look for.
+ - The parameters hold no pointers, so a 32-bit game's calls go through the
+   same functions under WoW64.
++- The sink has four controller slots, `XUSER_MAX_COUNT`. Patch 0471 has
++  the Unix library also find `pw_wine_pad_at` and `pw_wine_set_rumble_at`,
++  and report controllers 1..3 from slots 1..3, each with its own rumble.
++  The title fills them with `pw_wine_set_pad_at`; one it never fills reads
++  as disconnected. `pw_wine_set_pad` and the other unnumbered calls are
++  controller 0's.
+ - The PRX stage links `xinput1_3.prx`. Its descriptor exports
+   `__wine_unix_call_funcs` and `__wine_unix_call_wow64_funcs`, and it
+   imports ntdll's `dlsym`, like `wowprospero.prx`.
+diff --git a/tests/test_pw_wine_sink.c b/tests/test_pw_wine_sink.c
+index 33ec489..595f01d 100644
+--- a/tests/test_pw_wine_sink.c
++++ b/tests/test_pw_wine_sink.c
+@@ -266,6 +266,23 @@ int main(void)
+     pw_wine_set_rumble(1000,0xffff);assert(!pw_wine_rumble(NULL,NULL));  /* unchanged */
+     pw_wine_set_rumble(0x10000,0);assert(pw_wine_rumble(NULL,&right)==1 && right==0);
+     assert(!pw_wine_rumble(&left,NULL) && left==0xffff);
++
++    /* Controllers 1..3: their own state, packets and rumble; 0 is the pad above. */
++    PwWinePad second=pad;second.buttons=0x4000;
++    assert(!pw_wine_pad_at(1,&got) && got.connected==0);
++    pw_wine_set_pad_at(1,&second);
++    assert(pw_wine_pad_at(1,&got) && got.packet==1 && got.buttons==0x4000);
++    assert(pw_wine_pad_at(0,&got) && got.packet==9 && got.thumb_ry==4);
++    assert(!pw_wine_pad_at(2,&got) && !pw_wine_pad_at(3,&got));
++    pw_wine_set_pad_at(1,NULL);assert(!pw_wine_pad_at(1,&got));
++    assert(pw_wine_pad(&got) && got.packet==9);
++    pw_wine_set_rumble_at(3,500,600);
++    assert(!pw_wine_rumble(&left,&right) && !pw_wine_rumble_at(1,&left,&right));
++    assert(pw_wine_rumble_at(3,&left,&right)==1 && left==500 && right==600);
++    /* No controller past the fourth. */
++    pw_wine_set_pad_at(PW_WINE_PADS,&second);pw_wine_set_rumble_at(PW_WINE_PADS,1,1);
++    assert(!pw_wine_pad_at(PW_WINE_PADS,&got) && got.connected==0);
++    assert(!pw_wine_rumble_at(PW_WINE_PADS,&left,&right));
+     test_display_release();
+     return 0;
+ }
+diff --git a/tools/build_wine_ps5.sh b/tools/build_wine_ps5.sh
+index 36c1b27..2b2b320 100755
+--- a/tools/build_wine_ps5.sh
++++ b/tools/build_wine_ps5.sh
+@@ -407,6 +407,7 @@ if [ "$prx_status" = 0 ]; then
+         pw_wine_set_present_sink pw_wine_post_input pw_wine_sink_stats \
+         pw_wine_present pw_wine_next_input pw_wine_input_fd \
+         pw_wine_set_pad pw_wine_rumble pw_wine_pad pw_wine_set_rumble \
++        pw_wine_set_pad_at pw_wine_rumble_at pw_wine_pad_at pw_wine_set_rumble_at \
+         pw_wine_set_audio_sink pw_wine_audio_available pw_wine_audio_output \
+         __wine_virtual_stats __wine_virtual_fault_top __wine_ps5_set_output_sink __wine_ps5_memory_stats pw_cwd_set \
+         __wine_ps5_set_segv_hook __wine_ps5_set_segv_unresolved_hook pw_wine_set_display_release pw_wine_release_display \
+diff --git a/wine/patches/0471-xinput-ps5-four-controllers.patch b/wine/patches/0471-xinput-ps5-four-controllers.patch
+new file mode 100644
+index 0000000..3a95a5e
+--- /dev/null
++++ b/wine/patches/0471-xinput-ps5-four-controllers.patch
+@@ -0,0 +1,164 @@
++From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
++From: prospero-win <prospero-win@invalid>
++Date: Tue, 20 Oct 2026 12:00:00 +0300
++Subject: [PATCH] xinput: Read the PS5 title's four controllers.
++
++Patch 0470 made controller 0 the title's DualSense. The title now also
++reads the other signed-in users' DualSenses and keeps each one's state
++and rumble in its sink by index (pw_wine_pad_at, pw_wine_set_rumble_at in
++ntdll.prx), so local multiplayer sees one XInput controller per player:
++- the Unix calls take the controller index, 0..3;
++- XInputGetState(Ex), XInputGetKeystroke and XInputGetCapabilities(Ex)
++  report each index the title has a connected pad for;
++- XInputSetState keeps each controller's rumble, and XInputEnable passes
++  all four on.
++---
++ dlls/xinput1_3/main.c    | 25 +++++++++++++++----------
++ dlls/xinput1_3/unixlib.c | 15 ++++++++-------
++ dlls/xinput1_3/unixlib.h |  8 ++++++++
++ 3 files changed, 31 insertions(+), 17 deletions(-)
++
++diff --git a/dlls/xinput1_3/main.c b/dlls/xinput1_3/main.c
++index 83cee15..9fd167b 100644
++--- a/dlls/xinput1_3/main.c
+++++ b/dlls/xinput1_3/main.c
++@@ -110,7 +110,7 @@ static XINPUT_STATE current_state[XUSER_MAX_COUNT];
++  * xinput uses HID. */
++ static unixlib_handle_t title_pad;
++ static BOOL title_pad_enabled = TRUE;
++-static XINPUT_VIBRATION title_pad_vibration;
+++static XINPUT_VIBRATION title_pad_vibration[XUSER_MAX_COUNT];
++ 
++ static BOOL WINAPI find_title_pad(INIT_ONCE *once, void *param, void **context)
++ {
++@@ -130,7 +130,7 @@ static BOOL WINAPI find_title_pad(INIT_ONCE *once, void *param, void **context)
++         __wine_unload_unix_lib(module);
++         return TRUE;
++     }
++-    TRACE("controller 0 is the title's\n");
+++    TRACE("controllers 0-3 are the title's\n");
++     title_pad = handle;
++     return TRUE;
++ }
++@@ -144,9 +144,13 @@ static BOOL has_title_pad(void)
++ 
++ static BOOL title_pad_state(DWORD index, XINPUT_STATE *state)
++ {
++-    struct xinput_pad_state pad = {0};
+++    struct xinput_pad_params params = {0};
+++    struct xinput_pad_state pad;
++ 
++-    if (index || __wine_unix_call(title_pad, unix_pad_state, &pad) || !pad.connected) return FALSE;
+++    params.index = index;
+++    if (index >= XUSER_MAX_COUNT || __wine_unix_call(title_pad, unix_pad_state, &params) ||
+++        !params.state.connected) return FALSE;
+++    pad = params.state;
++     memset(state, 0, sizeof(*state));
++     state->dwPacketNumber = pad.packet;
++     if (!title_pad_enabled) return TRUE;  /* XInputEnable(FALSE): neutral, still connected */
++@@ -161,14 +165,15 @@ static BOOL title_pad_state(DWORD index, XINPUT_STATE *state)
++ }
++ 
++ /* xinput_cs must be held */
++-static void title_pad_rumble(void)
+++static void title_pad_rumble(DWORD index)
++ {
++     struct xinput_rumble_params params = {0};
++ 
+++    params.index = index;
++     if (title_pad_enabled)
++     {
++-        params.left = title_pad_vibration.wLeftMotorSpeed;
++-        params.right = title_pad_vibration.wRightMotorSpeed;
+++        params.left = title_pad_vibration[index].wLeftMotorSpeed;
+++        params.right = title_pad_vibration[index].wRightMotorSpeed;
++     }
++     __wine_unix_call(title_pad, unix_pad_rumble, &params);
++ }
++@@ -894,7 +899,7 @@ void WINAPI DECLSPEC_HOTPATCH XInputEnable(BOOL enable)
++     {
++         EnterCriticalSection(&xinput_cs);
++         title_pad_enabled = enable;
++-        title_pad_rumble();
+++        for (DWORD index = 0; index < XUSER_MAX_COUNT; index++) title_pad_rumble(index);
++         LeaveCriticalSection(&xinput_cs);
++         return;
++     }
++@@ -923,8 +928,8 @@ DWORD WINAPI DECLSPEC_HOTPATCH XInputSetState(DWORD index, XINPUT_VIBRATION *vib
++         if (index >= XUSER_MAX_COUNT) return ERROR_BAD_ARGUMENTS;
++         if (!title_pad_state(index, &state)) return ERROR_DEVICE_NOT_CONNECTED;
++         EnterCriticalSection(&xinput_cs);
++-        title_pad_vibration = *vibration;
++-        title_pad_rumble();
+++        title_pad_vibration[index] = *vibration;
+++        title_pad_rumble(index);
++         LeaveCriticalSection(&xinput_cs);
++         return ERROR_SUCCESS;
++     }
++diff --git a/dlls/xinput1_3/unixlib.c b/dlls/xinput1_3/unixlib.c
++index 54488c8..f45becc 100644
++--- a/dlls/xinput1_3/unixlib.c
+++++ b/dlls/xinput1_3/unixlib.c
++@@ -37,22 +37,23 @@
++  * HID stack. The title keeps its controller's state in its sink
++  * (wine/ps5/pw_wine_sink.h), whose calls ntdll exports; anywhere else they
++  * are missing and xinput uses HID. */
++-static int (*title_pad)( struct xinput_pad_state *state );
++-static void (*title_rumble)( UINT32 left, UINT32 right );
+++static int (*title_pad)( UINT32 index, struct xinput_pad_state *state );
+++static void (*title_rumble)( UINT32 index, UINT32 left, UINT32 right );
++ 
+++/* Every signed-in user's DualSense, controllers 0..3. */
++ static NTSTATUS pad_init( void *args )
++ {
++-    title_pad = dlsym( RTLD_DEFAULT, "pw_wine_pad" );
++-    title_rumble = dlsym( RTLD_DEFAULT, "pw_wine_set_rumble" );
+++    title_pad = dlsym( RTLD_DEFAULT, "pw_wine_pad_at" );
+++    title_rumble = dlsym( RTLD_DEFAULT, "pw_wine_set_rumble_at" );
++     return title_pad ? STATUS_SUCCESS : STATUS_NOT_SUPPORTED;
++ }
++ 
++ static NTSTATUS pad_state( void *args )
++ {
++-    struct xinput_pad_state *state = args;
+++    struct xinput_pad_params *params = args;
++ 
++     if (!title_pad) return STATUS_NOT_SUPPORTED;
++-    if (!title_pad( state )) memset( state, 0, sizeof(*state) );
+++    if (!title_pad( params->index, &params->state )) memset( &params->state, 0, sizeof(params->state) );
++     return STATUS_SUCCESS;
++ }
++ 
++@@ -61,7 +62,7 @@ static NTSTATUS pad_rumble( void *args )
++     const struct xinput_rumble_params *params = args;
++ 
++     if (!title_rumble) return STATUS_NOT_SUPPORTED;
++-    title_rumble( params->left, params->right );
+++    title_rumble( params->index, params->left, params->right );
++     return STATUS_SUCCESS;
++ }
++ 
++diff --git a/dlls/xinput1_3/unixlib.h b/dlls/xinput1_3/unixlib.h
++index b47d9cb..c35b390 100644
++--- a/dlls/xinput1_3/unixlib.h
+++++ b/dlls/xinput1_3/unixlib.h
++@@ -38,8 +38,16 @@ struct xinput_pad_state
++     INT16 thumb_ry;
++ };
++ 
+++/* Controller index (0..3) and its state. */
+++struct xinput_pad_params
+++{
+++    UINT32 index;
+++    struct xinput_pad_state state;
+++};
+++
++ struct xinput_rumble_params
++ {
+++    UINT32 index;
++     UINT32 left;
++     UINT32 right;
++ };
++-- 
++2.56.0
++
+diff --git a/wine/ps5/pw_wine_sink.c b/wine/ps5/pw_wine_sink.c
+index a750320..8a599f4 100644
+--- a/wine/ps5/pw_wine_sink.c
++++ b/wine/ps5/pw_wine_sink.c
+@@ -17,8 +17,8 @@ static uint32_t head,count;
+ static PwWineSinkStats stats;
+ static pthread_once_t wake_once=PTHREAD_ONCE_INIT;
+ static int wake[2]={-1,-1};
+-static PwWinePad pad_state;
+-static uint32_t rumble_left,rumble_right,rumble_changed;
++static PwWinePad pad_state[PW_WINE_PADS];
++static uint32_t rumble_left[PW_WINE_PADS],rumble_right[PW_WINE_PADS],rumble_changed[PW_WINE_PADS];
+ /* Audio has its own lock: its sink blocks for a grain, which must not hold
+  * up frames or input. */
+ static pthread_mutex_t audio_lock=PTHREAD_MUTEX_INITIALIZER;
+@@ -173,45 +173,54 @@ static int same_pad(const PwWinePad *a,const PwWinePad *b)
+            a->right_trigger==b->right_trigger && a->thumb_lx==b->thumb_lx &&
+            a->thumb_ly==b->thumb_ly && a->thumb_rx==b->thumb_rx && a->thumb_ry==b->thumb_ry;
+ }
+-void pw_wine_set_pad(const PwWinePad *pad)
++void pw_wine_set_pad_at(uint32_t index,const PwWinePad *pad)
+ {
++    if(index>=PW_WINE_PADS)return;
++    PwWinePad *state=&pad_state[index];
+     pthread_mutex_lock(&lock);
+-    if(!pad)pad_state.connected=0;
+-    else if(!pad_state.connected || !same_pad(pad,&pad_state)) {
+-        uint32_t packet=pad_state.packet+1;
+-        pad_state=*pad;pad_state.connected=1;
+-        pad_state.packet=packet?packet:1;   /* 0 is never a packet */
++    if(!pad)state->connected=0;
++    else if(!state->connected || !same_pad(pad,state)) {
++        uint32_t packet=state->packet+1;
++        *state=*pad;state->connected=1;
++        state->packet=packet?packet:1;   /* 0 is never a packet */
+     }
+     pthread_mutex_unlock(&lock);
+ }
+-int pw_wine_pad(PwWinePad *pad)
++void pw_wine_set_pad(const PwWinePad *pad){pw_wine_set_pad_at(0,pad);}
++int pw_wine_pad_at(uint32_t index,PwWinePad *pad)
+ {
+     int connected;
+     if(!pad)return 0;
++    if(index>=PW_WINE_PADS){memset(pad,0,sizeof(*pad));return 0;}
+     pthread_mutex_lock(&lock);
+-    connected=pad_state.connected!=0;
+-    if(connected)*pad=pad_state;
++    connected=pad_state[index].connected!=0;
++    if(connected)*pad=pad_state[index];
+     else memset(pad,0,sizeof(*pad));
+     pthread_mutex_unlock(&lock);
+     return connected;
+ }
+-void pw_wine_set_rumble(uint32_t left,uint32_t right)
++int pw_wine_pad(PwWinePad *pad){return pw_wine_pad_at(0,pad);}
++void pw_wine_set_rumble_at(uint32_t index,uint32_t left,uint32_t right)
+ {
++    if(index>=PW_WINE_PADS)return;
+     if(left>0xffffu)left=0xffffu;
+     if(right>0xffffu)right=0xffffu;
+     pthread_mutex_lock(&lock);
+-    if(left!=rumble_left || right!=rumble_right) {
+-        rumble_left=left;rumble_right=right;rumble_changed=1;
++    if(left!=rumble_left[index] || right!=rumble_right[index]) {
++        rumble_left[index]=left;rumble_right[index]=right;rumble_changed[index]=1;
+     }
+     pthread_mutex_unlock(&lock);
+ }
+-int pw_wine_rumble(uint32_t *left,uint32_t *right)
++void pw_wine_set_rumble(uint32_t left,uint32_t right){pw_wine_set_rumble_at(0,left,right);}
++int pw_wine_rumble_at(uint32_t index,uint32_t *left,uint32_t *right)
+ {
+     int changed;
++    if(index>=PW_WINE_PADS)return 0;
+     pthread_mutex_lock(&lock);
+-    changed=(int)rumble_changed;rumble_changed=0;
+-    if(left)*left=rumble_left;
+-    if(right)*right=rumble_right;
++    changed=(int)rumble_changed[index];rumble_changed[index]=0;
++    if(left)*left=rumble_left[index];
++    if(right)*right=rumble_right[index];
+     pthread_mutex_unlock(&lock);
+     return changed;
+ }
++int pw_wine_rumble(uint32_t *left,uint32_t *right){return pw_wine_rumble_at(0,left,right);}
+diff --git a/wine/ps5/pw_wine_sink.h b/wine/ps5/pw_wine_sink.h
+index 6c09eb1..bc24463 100644
+--- a/wine/ps5/pw_wine_sink.h
++++ b/wine/ps5/pw_wine_sink.h
+@@ -50,6 +50,10 @@ typedef struct PwWineSinkStats {
+     uint32_t display_released;            /* 1 once Vulkan took the video output */
+ } PwWineSinkStats;
+ 
++/* XInput's controllers (XUSER_MAX_COUNT): 0 is the title's own user's
++ * DualSense, 1..3 the other signed-in users'. */
++enum { PW_WINE_PADS=4 };
++
+ /* An XInput gamepad (XINPUT_GAMEPAD with the connection and a packet
+  * number in front), laid out as xinput's Unix library reads it. */
+ typedef struct PwWinePad {
+@@ -73,6 +77,10 @@ void pw_wine_set_pad(const PwWinePad *pad);
+ /* 1 and the newest motor speeds (0..65535) when they changed since the
+  * last call, else 0. */
+ int pw_wine_rumble(uint32_t *left,uint32_t *right);
++/* The same for controller index (< PW_WINE_PADS; others are ignored and
++ * read as disconnected); the calls above are controller 0's. */
++void pw_wine_set_pad_at(uint32_t index,const PwWinePad *pad);
++int pw_wine_rumble_at(uint32_t index,uint32_t *left,uint32_t *right);
+ 
+ /* Driver side. -1 when no sink is set or the arguments are invalid. */
+ int pw_wine_present(const void *bgra,uint32_t width,uint32_t height,uint32_t stride);
+@@ -90,6 +98,8 @@ int pw_wine_input_fd(void);
+ int pw_wine_pad(PwWinePad *pad);
+ /* The rumble a game asked for (XInputSetState); speeds are clamped. */
+ void pw_wine_set_rumble(uint32_t left,uint32_t right);
++int pw_wine_pad_at(uint32_t index,PwWinePad *pad);
++void pw_wine_set_rumble_at(uint32_t index,uint32_t left,uint32_t right);
+ /* 1 when the title set an audio sink: the audio driver offers its device
+  * only then. */
+ int pw_wine_audio_available(void);
+-- 
+2.98.0
+
