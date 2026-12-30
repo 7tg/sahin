@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Fails when a tree holds what Sahin must never ship: Windows executables we didn't build,
-game data, publisher media or Microsoft redistributables.
+"""Rejects Windows executables outside the allowlist, game data, publisher media and Microsoft
+redistributables.
 
   tools/audit.py ROOT [ROOT...]
 
-ROOT/.audit-allow lists globs (relative to ROOT; blank lines and # comments ignored) of files built from source that may be PE
-files (Wine's DLLs, DXVK). Every *.zip is audited member by member too (findings read ZIP!MEMBER);
+ROOT/.audit-allow lists globs (relative to ROOT; blank lines and # comments ignored) of allowed PE
+files. Every *.zip is audited member by member too (findings read ZIP!MEMBER);
 a line ZIPGLOB!MEMBERGLOB allows the members matching MEMBERGLOB in the zips matching ZIPGLOB,
 e.g. assets/bundle/*.zip!drive_c/windows/system32/* (fnmatch globs: * crosses folders). A plain
 line never covers a zip's members. ZIPGLOB!wine:MEMBERGLOB allows those members only when they

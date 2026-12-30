@@ -18,15 +18,15 @@
 #             launcher/assets/plans/BLUR.json differs from what it writes
 #   prompts   tools/build-prompts.sh: Blur's PlayStation button prompts (the texture plugin
 #             from third_party/ds2texinject, our atlas) -> release/playstation-prompts.zip
-#   bundle    tools/make-bundle.py: the bare prefix and the prompts into the launcher's
-#             assets/bundle
+#   bundle    tools/make-bundle.py: the bare prefix, prompts and pinned Ultimate ASI Loader
+#             into the launcher's assets/bundle
 #   opengl-sdk  tools/build-opengl-sdk.sh: the launcher's ps5-opengl SDK, from the ps5-opengl
 #             submodule -> release/ps5-opengl-sdk-<version>.tar.gz (its release download
 #             is gone; launcher/tools/fetch-opengl-sdk.sh pins this build's hashes)
 #   game-app  the app: the launcher as eboot.bin, the runner (apps step) as game.bin
 #             -> release/PPSA99404/ and release/PPSA99404.zip
-#   audit     tools/audit.py over the committed tree and release/PPSA99404 (the PE files
-#             built from source are listed in tools/app.audit-allow)
+#   audit     tools/audit.py over the committed tree and release/PPSA99404 (allowed PE files
+#             are listed in tools/app.audit-allow)
 # Default: all. --clean starts from an empty volume (SAHIN_VOLUME names it; default sahin-work).
 set -euo pipefail
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
@@ -93,7 +93,7 @@ if want prompts; then
     echo '==> prompts'
     tools/build-prompts.sh
 fi
-if want bundle; then
+if want bundle || want game-app; then
     echo '==> bundle'
     python3 tools/make-bundle.py --launcher \$L
 fi
@@ -136,7 +136,8 @@ if want game-app; then
     cp \$x/subprojects/libdisplay-info/LICENSE \$A/LICENSES/dxvk/libdisplay-info/
     cp \$x/include/vulkan/LICENSE.md \$A/LICENSES/dxvk/vulkan/
     cp \$x/include/spirv/LICENSE \$A/LICENSES/dxvk/spirv/
-    # The libraries in the launcher's own source tree (its network ones are in assets/licenses).
+    # The libraries in the launcher's own source tree (its network libraries and the ASI
+    # Loader licence are in assets/licenses).
     # The texture plugin in the PlayStation button prompts' zip (the prompts step).
     mkdir -p \$A/LICENSES/ds2texinject
     cp third_party/ds2texinject/LICENSE \$A/LICENSES/ds2texinject/

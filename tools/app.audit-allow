@@ -1,4 +1,4 @@
-# PE files in the app (release/PPSA99404) built from source by tools/build.sh; tools/build.sh
+# PE files in the app (release/PPSA99404) built from source or pinned by tools/build.sh; tools/build.sh
 # audit copies this list into the app folder as .audit-allow while it audits, then removes it.
 # Wine's Windows modules (host Wine and Wine's PS5 modules, wowprospero, wow64native):
 win/wine/lib/wine/i386-windows/*
@@ -25,3 +25,5 @@ assets/bundle/bare-prefix-sahin.zip!drive_c/windows/syswow64/dxgi.dll
 # The PlayStation button prompts the bundle carries (tools/build-prompts.sh): the texture
 # plugin, built from third_party/ds2texinject.
 assets/bundle/*.zip!scripts/DS2TexInject.asi
+# Ultimate ASI Loader 9.7.4, verified against the install plan before bundling.
+assets/bundle/952cebfc30d525afc2bdbaca954329d405ded3aa688a83027354dae14dfd5c5f.zip!dinput8.dll

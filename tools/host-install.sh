@@ -2,21 +2,23 @@
 # Sahin - host install check: the launcher's installer run against a copy of your Blur folder.
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-#   tools/host-install.sh [option...]      (default option: online)
+#   tools/host-install.sh [option...]
 #
 # BLUR      your Blur folder (read-only: it is copied, never changed or linked to)
 # HOST_DIR  where the copy, the prefix and the install go (default: ./host-check, untracked);
 #           on the same btrfs/xfs as BLUR the copy is a reflink and costs no space
-# BARE      the bare prefix zip (default: release/bare-prefix-sahin.zip)
+# BUNDLE    the built app's bundle (default: release/PPSA99404/assets/bundle)
+# BARE      the bare prefix zip (default: $BUNDLE/bare-prefix-sahin.zip)
 set -euo pipefail
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 L=$here/launcher
 BLUR=${BLUR:-"$HOME/Games/Blur EN"}
 HOST_DIR=${HOST_DIR:-$here/host-check}
-BARE=${BARE:-$here/release/bare-prefix-sahin.zip}
-(( $# )) || set -- online
+BUNDLE=${BUNDLE:-$here/release/PPSA99404/assets/bundle}
+BARE=${BARE:-$BUNDLE/bare-prefix-sahin.zip}
 [[ -f $BLUR/Blur.exe ]] || { echo "no Blur.exe in $BLUR" >&2; exit 1; }
-[[ -f $BARE ]] || { echo "no bare prefix at $BARE (tools/build.sh prefix)" >&2; exit 1; }
+[[ -d $BUNDLE ]] || { echo "no bundle at $BUNDLE; build the app with tools/build.sh or set BUNDLE" >&2; exit 1; }
+[[ -f $BARE ]] || { echo "no bare prefix at $BARE; build the app with tools/build.sh or set BARE" >&2; exit 1; }
 
 # The installer, compiled as store-test.sh compiles store_game_install_test.
 build=$L/build/host-install
@@ -50,7 +52,7 @@ if [[ ! -f $base/Blur.exe ]]; then
 fi
 mkdir -p "$win/prefixes" "$win/profiles"  # both are there on the console
 
-"$build/host-install" "$L/assets/plans/BLUR.json" "$data" "$win" --bare-prefix "$BARE" "$@"
+"$build/host-install" "$L/assets/plans/BLUR.json" "$data" "$win" --bundle "$BUNDLE" --bare-prefix "$BARE" "$@"
 
 game=$win/prefixes/sahin/drive_c/Games/BLUR
 echo "== $game"

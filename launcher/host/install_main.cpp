@@ -1,10 +1,10 @@
 // Sahin - The launcher's installer run on the host against a folder (the host install check).
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// host-install PLAN.json DATA_ROOT WIN_ROOT [--bare-prefix ZIP] [--size WxH] [option...]
+// host-install PLAN.json DATA_ROOT WIN_ROOT [--bundle DIR] [--bare-prefix ZIP] [--size WxH] [option...]
 //
 // The same steps as the console's install job (app/service.cpp): the plan's chosen options'
-// sources fetched into DATA_ROOT/mods-cache (downloaded with the host's curl), the prefix made
+// sources fetched into DATA_ROOT/mods-cache from the bundle or with the host's curl, the prefix made
 // from the bare-prefix zip when WIN_ROOT/prefixes/<prefix> isn't one yet, then install_game
 // from DATA_ROOT/base-games/<game>. Each stage is printed; exit 0 when installed, 1 otherwise.
 #include "library/base_game.hpp"
@@ -78,7 +78,7 @@ int main(int argc, char **argv)
 {
     if (argc < 4)
     {
-        std::fprintf(stderr, "usage: %s PLAN.json DATA_ROOT WIN_ROOT [--bare-prefix ZIP] "
+        std::fprintf(stderr, "usage: %s PLAN.json DATA_ROOT WIN_ROOT [--bundle DIR] [--bare-prefix ZIP] "
                              "[--size WxH] [option...]\n",
                      argv[0]);
         return 2;
@@ -101,10 +101,13 @@ int main(int argc, char **argv)
     options.now = 0;
     options.app_version = "host-install";
     std::string bare;
+    std::string bundle;
     for (int i = 4; i < argc; ++i)
     {
         const std::string arg = argv[i];
-        if (arg == "--bare-prefix" && i + 1 < argc)
+        if (arg == "--bundle" && i + 1 < argc)
+            bundle = argv[++i];
+        else if (arg == "--bare-prefix" && i + 1 < argc)
             bare = argv[++i];
         else if (arg == "--size" && i + 1 < argc)
         {
@@ -125,7 +128,7 @@ int main(int argc, char **argv)
     const auto chosen_plan = effective_plan(plan, options);
     std::string last;
     if (!fetch_sources(
-            chosen_plan, paths.data_root + "/mods-cache", "", curl_download,
+            chosen_plan, paths.data_root + "/mods-cache", bundle, curl_download,
             [&](const FetchStatus &status)
             {
                 if (!status.finished.empty())
@@ -136,6 +139,9 @@ int main(int argc, char **argv)
             cancel, error))
     {
         std::fprintf(stderr, "downloads: %s\n", error.c_str());
+        if (error.find("can't be downloaded") != std::string::npos)
+            std::fprintf(stderr, "check the bundle at %s; rebuild the app with tools/build.sh\n",
+                         bundle.c_str());
         return 1;
     }
     for (const auto *source : needed_sources(chosen_plan))
