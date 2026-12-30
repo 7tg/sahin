@@ -27,6 +27,9 @@ vpath %.c $(SOURCE)/third_party/miniz
 
 all: $(OUTPUT)
 
+# Another SDK rebuilds everything: its start-up code is linked in.
+$(OBJECTS): $(PS5_PAYLOAD_SDK)/target/lib/crt1.o
+
 $(WORK)%.o: %.cpp $(wildcard $(SOURCE)/install/*.hpp)
 	@mkdir -p -- $(@D)
 	$(CXX) $(CXXFLAGS) -c -o $@ $<

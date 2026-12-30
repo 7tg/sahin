@@ -26,6 +26,9 @@ vpath %.c ../self-update ../update-check $(ROOT)/third_party/miniz
 
 all: $(OUTPUT)
 
+# Another SDK rebuilds everything: its start-up code is linked in.
+$(OBJECTS): $(PS5_PAYLOAD_SDK)/target/lib/crt1.o
+
 $(WORK)%.o: %.cpp $(wildcard *.hpp ../self-update/*.h)
 	@mkdir -p -- $(@D)
 	$(CXX) $(CXXFLAGS) -c -o $@ $<

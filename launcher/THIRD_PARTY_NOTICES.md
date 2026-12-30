@@ -66,7 +66,11 @@ source is copied or modified here.
 
 The helper build also uses the pinned `ps5log/1` header from
 [mpereiraesaa/ps5-agc-gears](https://github.com/mpereiraesaa/ps5-agc-gears/tree/1ae1f9182abd2770c131b97419034fb85173c2dc/native/ps5log),
-GPL-3.0-or-later, and the official PS5 Payload SDK v0.40. Those build inputs
+GPL-3.0-or-later, and the official PS5 Payload SDK v0.50 with the CRT of its
+commit `dfcd88c5` (firmware 14.00 to 14.42), changed by
+`tools/crt-lazy-iommu.patch` from
+[leolobato/playden-ps5](https://github.com/leolobato/playden-ps5). The file worker
+and the update helper are built with it too. Those build inputs
 remain under ignored `.deps/lapy/`; the normal application toolchain remains
 the separately pinned Payload SDK v0.42.
 
