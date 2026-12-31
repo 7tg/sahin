@@ -1,0 +1,70 @@
+From dc03bd13b5917ea2e2ae0a6e0510e41539898fbd Mon Sep 17 00:00:00 2001
+From: 7tg <20913374+7tg@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 20:50:46 +0300
+Subject: [PATCH] wine: large angles no longer overrun the stack in 24-bit x87
+ mode (patch 0911)
+
+Blur crashed at random in 32-bit sin/cos: Direct3D 9 leaves the x87 at 24 bits, and musl's reduction of large arguments then writes past its arrays.
+---
+ ...large-angles-at-53-bit-x87-precision.patch | 49 +++++++++++++++++++
+ 1 file changed, 49 insertions(+)
+ create mode 100644 wine/patches/0911-musl-reduce-large-angles-at-53-bit-x87-precision.patch
+
+diff --git a/wine/patches/0911-musl-reduce-large-angles-at-53-bit-x87-precision.patch b/wine/patches/0911-musl-reduce-large-angles-at-53-bit-x87-precision.patch
+new file mode 100644
+index 0000000..e92a8c1
+--- /dev/null
++++ b/wine/patches/0911-musl-reduce-large-angles-at-53-bit-x87-precision.patch
+@@ -0,0 +1,49 @@
++From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
++From: 7tg <20913374+7tg@users.noreply.github.com>
++Date: Thu, 31 Dec 2026 21:30:00 +0300
++Subject: [PATCH] musl: Reduce large angles at 53-bit x87 precision.
++
++__rem_pio2_large, which sin, cos and tan use for large arguments, needs
++53-bit arithmetic. Direct3D 9 sets the x87 to 24 bits unless a game asks
++it not to (DXVK does the same). 32-bit code then can keep asking for more
++terms of 2/pi, write past the end of its arrays and overwrite the
++caller's saved registers.
++
++Blur crashed this way in a race: a write to 3F6CC8EB in msvcr90, from
++__rem_pio2 storing its result through the overwritten pointer.
++
++Set 53 bits for the reduction and put the caller's control word back.
++
++diff --git a/libs/musl/src/math/__rem_pio2_large.c b/libs/musl/src/math/__rem_pio2_large.c
++index 958f28c..d44d651 100644
++--- a/libs/musl/src/math/__rem_pio2_large.c
+++++ b/libs/musl/src/math/__rem_pio2_large.c
++@@ -270,7 +270,28 @@ static const double PIo2[] = {
++   2.16741683877804819444e-51, /* 0x3569F31D, 0x00000000 */
++ };
++ 
+++#ifdef __i386__
+++static __attribute__((noinline)) int rem_pio2_large(double *x, double *y, int e0, int nx, int prec);
+++
+++/* The reduction needs 53-bit arithmetic. Direct3D 9 leaves the x87 at 24 bits, and then the
+++ * loop below can keep asking for more terms and write past the end of its arrays. */
++ int __rem_pio2_large(double *x, double *y, int e0, int nx, int prec)
+++{
+++	unsigned short cw, cw53;
+++	int n;
+++
+++	__asm__ __volatile__("fnstcw %0" : "=m" (cw));
+++	cw53 = (cw & ~0x300) | 0x200;
+++	__asm__ __volatile__("fldcw %0" : : "m" (cw53) : "memory");
+++	n = rem_pio2_large(x, y, e0, nx, prec);
+++	__asm__ __volatile__("fldcw %0" : : "m" (cw) : "memory");
+++	return n;
+++}
+++
+++static int rem_pio2_large(double *x, double *y, int e0, int nx, int prec)
+++#else
+++int __rem_pio2_large(double *x, double *y, int e0, int nx, int prec)
+++#endif
++ {
++ 	int32_t jz,jx,jv,jp,jk,carry,n,iq[20],i,j,k,m,q0,ih;
++ 	double z,fw,f[20],fq[20],q[20];
+-- 
+2.98.0
+
