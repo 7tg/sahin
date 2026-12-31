@@ -57,6 +57,8 @@ affiliated with Activision, Bizarre Creations or Sony.
   and [ShadowMount+](https://github.com/drakmor/ShadowMountPlus) to install apps from
   `/data/homebrew`. Developed for firmware 13.60 with kstuff-lite, ShadowMount+ and Payload
   Manager.
+- Firmware 14.00 to 14.42 needs Sahin 01.011.000 or later. I have no 14.xx console to test on,
+  but a user has [confirmed it works on 14.xx](https://github.com/7tg/sahin/issues/5#issuecomment-8262218104).
 - **Your Blur folder.** Blur's retail exe, from the disc or the old Steam release, carries the
   SecuROM copy protection, which does not run under Wine: such a copy installs, then closes as
   soon as it starts, and the page tells you so on the next start. Sahin does not remove or get

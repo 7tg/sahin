@@ -31,6 +31,9 @@ Creations veya Sony ile bir bağlantısı yoktur.
   çalışan bir ELF yükleyici ve `/data/homebrew` klasöründen uygulama kuran
   [ShadowMount+](https://github.com/drakmor/ShadowMountPlus). Uygulama, kstuff-lite,
   ShadowMount+ ve Payload Manager kurulu 13.60 yazılımlı bir konsolda geliştirildi.
+- 14.00 ile 14.42 arası yazılımlarda Sahin 01.011.000 veya daha yeni bir sürüm gerekir. Elimde
+  14.xx yazılımlı bir konsol yok, ama bir kullanıcı
+  [14.xx'te çalıştığını doğruladı](https://github.com/7tg/sahin/issues/5#issuecomment-8262218104).
 - **Blur klasörünüz.** Diskteki ya da eski Steam sürümündeki orijinal exe, Wine altında
   çalışmayan SecuROM kopya korumasını taşır: böyle bir kopya kurulur ama oyun açılır açılmaz
   kapanır ve Sahin bir sonraki açılışta bunu size söyler. Sahin SecuROM'u kaldırmaz, aşmaz ve
